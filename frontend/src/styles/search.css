@@ -1,0 +1,509 @@
+/* ==========================================================================
+   PharmaGrid — Search Medicine Page Stylesheet
+   Faithfully reproduces Stitch Reference screen: 260ef3c6a47a483ba787c09634c000b8
+   ========================================================================== */
+
+.pg-search-page-wrapper {
+  min-height: 100vh;
+  background-color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  color: #0e1e38;
+}
+
+.pg-search-main {
+  flex: 1;
+  max-width: 960px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 36px 20px 48px;
+}
+
+/* Floating Search Bar */
+.pg-search-bar-container {
+  position: relative;
+  max-width: 860px;
+  margin: 0 auto 24px;
+}
+
+.pg-search-bar-inner {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  box-shadow: 0 4px 20px -2px rgba(15, 23, 42, 0.05), 0 2px 6px -1px rgba(15, 23, 42, 0.03);
+  padding: 8px 12px 8px 18px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.pg-search-bar-inner:focus-within {
+  border-color: #056b46;
+  box-shadow: 0 0 0 3px rgba(5, 107, 70, 0.12), 0 4px 20px -2px rgba(15, 23, 42, 0.08);
+}
+
+.pg-search-input-field {
+  flex: 1;
+  border: none;
+  outline: none;
+  font-family: inherit;
+  font-size: 17px;
+  font-weight: 600;
+  color: #0e1e38;
+  background: transparent;
+}
+
+.pg-search-input-field::placeholder {
+  color: #94a3b8;
+  font-weight: 450;
+}
+
+.pg-search-clear-btn {
+  background: none;
+  border: none;
+  color: #94a3b8;
+  cursor: pointer;
+  padding: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.pg-search-clear-btn:hover {
+  color: #0e1e38;
+  background: #f1f5f9;
+}
+
+.pg-search-filter-btn {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 8px 14px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: #334155;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.pg-search-filter-btn:hover {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #0e1e38;
+}
+
+.pg-search-filter-btn.active {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #065f46;
+}
+
+/* Formats Filter Dropdown */
+.pg-formats-dropdown {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 8px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 10px 25px -4px rgba(15, 23, 42, 0.12);
+  padding: 6px;
+  z-index: 50;
+  min-width: 180px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pg-format-option {
+  background: none;
+  border: none;
+  text-align: left;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 550;
+  color: #334155;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  transition: all 0.15s ease;
+}
+
+.pg-format-option:hover {
+  background: #f1f5f9;
+  color: #0e1e38;
+}
+
+.pg-format-option.selected {
+  background: #ecfdf5;
+  color: #065f46;
+  font-weight: 700;
+}
+
+/* Results Status Bar */
+.pg-results-status-bar {
+  max-width: 860px;
+  margin: 0 auto 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.pg-results-query-info {
+  font-size: 14.5px;
+  color: #475569;
+}
+
+.pg-results-query-info strong {
+  color: #0e1e38;
+  font-weight: 750;
+}
+
+.pg-results-query-info .location-highlight {
+  color: #056b46;
+  font-weight: 700;
+}
+
+.pg-sync-status {
+  font-size: 12.5px;
+  color: #64748b;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pg-sync-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: #10b981;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.2);
+}
+
+/* Result Cards List */
+.pg-search-results-list {
+  max-width: 860px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.pg-result-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 18px;
+  padding: 20px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 22px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
+  transition: box-shadow 0.2s ease, transform 0.2s ease, border-color 0.2s ease;
+}
+
+.pg-result-card:hover {
+  border-color: #cbd5e1;
+  transform: translateY(-1px);
+  box-shadow: 0 8px 24px -4px rgba(15, 23, 42, 0.08);
+}
+
+/* Left thumbnail & Tag */
+.pg-result-thumb-box {
+  width: 104px;
+  height: 88px;
+  border-radius: 12px;
+  overflow: hidden;
+  position: relative;
+  background-color: #f1f5f9;
+  flex-shrink: 0;
+  border: 1px solid #edf2f7;
+}
+
+.pg-result-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.3s ease;
+}
+
+.pg-result-card:hover .pg-result-thumb-img {
+  transform: scale(1.04);
+}
+
+.pg-result-badge-tag {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  background-color: rgba(15, 23, 42, 0.78);
+  backdrop-filter: blur(4px);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 750;
+  padding: 2px 7px;
+  border-radius: 5px;
+  letter-spacing: 0.03em;
+}
+
+.pg-result-badge-tag.otc {
+  background-color: #334155;
+}
+
+.pg-result-badge-tag.rx {
+  background-color: #1e293b;
+}
+
+.pg-result-badge-tag.fast {
+  background-color: #0369a1;
+}
+
+/* Middle details */
+.pg-result-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.pg-result-meta-top {
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #94a3b8;
+  margin-bottom: 3px;
+}
+
+.pg-result-title {
+  font-size: 19.5px;
+  font-weight: 800;
+  color: #0e1e38;
+  margin: 0 0 4px 0;
+  line-height: 1.25;
+}
+
+.pg-result-generic {
+  font-size: 13px;
+  color: #64748b;
+  margin-bottom: 10px;
+}
+
+.pg-result-stock-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+
+.pg-stock-badge-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 20px;
+  font-weight: 700;
+}
+
+.pg-stock-badge-pill.in-stock {
+  background-color: #ecfdf5;
+  color: #065f46;
+}
+
+.pg-stock-badge-pill.out-of-stock {
+  background-color: #fef2f2;
+  color: #991b1b;
+}
+
+.pg-stock-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: currentColor;
+}
+
+.pg-stock-bullet {
+  color: #cbd5e1;
+  font-weight: 700;
+}
+
+.pg-pharmacies-nearby-text {
+  color: #475569;
+  font-weight: 550;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* Right Price & Button */
+.pg-result-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 140px;
+}
+
+.pg-price-sublabel {
+  font-size: 11px;
+  color: #94a3b8;
+  font-weight: 600;
+  margin-bottom: 1px;
+}
+
+.pg-price-number {
+  font-size: 24px;
+  font-weight: 850;
+  color: #0e1e38;
+  line-height: 1.15;
+}
+
+.pg-price-unit {
+  font-size: 11.5px;
+  color: #64748b;
+  margin-bottom: 12px;
+}
+
+.pg-btn-view-details-cta {
+  background-color: #056b46;
+  color: #ffffff;
+  border: none;
+  border-radius: 9px;
+  padding: 9px 18px;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background-color 0.15s ease, transform 0.15s ease;
+}
+
+.pg-btn-view-details-cta:hover {
+  background-color: #045838;
+}
+
+/* Formulations Note Bottom */
+.pg-formulations-note {
+  max-width: 860px;
+  margin: 32px auto 0;
+  padding: 16px 20px;
+  text-align: center;
+  font-size: 13.5px;
+  color: #475569;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+/* Empty State */
+.pg-search-empty-state {
+  max-width: 860px;
+  margin: 20px auto;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 18px;
+  padding: 48px 24px;
+  text-align: center;
+}
+
+.pg-empty-icon-wrap {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background-color: #f1f5f9;
+  color: #64748b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 16px;
+}
+
+.pg-empty-title {
+  font-size: 20px;
+  font-weight: 800;
+  color: #0e1e38;
+  margin-bottom: 8px;
+}
+
+.pg-empty-desc {
+  font-size: 14px;
+  color: #64748b;
+  max-width: 460px;
+  margin: 0 auto 20px;
+  line-height: 1.5;
+}
+
+.pg-suggested-searches {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.pg-chip-suggest {
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+  color: #334155;
+  border-radius: 20px;
+  padding: 6px 14px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.pg-chip-suggest:hover {
+  border-color: #056b46;
+  color: #056b46;
+  background-color: #ecfdf5;
+}
+
+/* Responsive adjustments */
+@media (max-width: 768px) {
+  .pg-result-card {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 16px;
+    padding: 16px;
+  }
+
+  .pg-result-thumb-box {
+    width: 100%;
+    height: 140px;
+  }
+
+  .pg-result-actions {
+    width: 100%;
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+    border-top: 1px solid #f1f5f9;
+    padding-top: 12px;
+  }
+
+  .pg-price-unit {
+    margin-bottom: 0;
+  }
+
+  .pg-results-status-bar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
