@@ -44,6 +44,11 @@ public class MedicineController {
         return medicineService.searchByGenericName(ingredient);
     }
 
+    @GetMapping("/category-counts")
+    public java.util.Map<String, Long> getCategoryCounts() {
+        return medicineService.getCategoryCounts();
+    }
+
     @PostMapping
     public Medicine addMedicine(@RequestBody Medicine medicine) {
         return medicineService.addMedicine(medicine);

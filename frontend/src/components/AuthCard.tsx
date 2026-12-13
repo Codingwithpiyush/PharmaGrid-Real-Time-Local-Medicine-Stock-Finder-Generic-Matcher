@@ -1,26 +1,50 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { ArrowRight, CheckCircle2, AlertCircle, RefreshCw } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { MedicineFinderPreview } from './MedicineFinderPreview';
 import type { UserRole } from '../types/auth';
+
+declare global {
+  interface Window {
+    google?: {
+      accounts?: {
+        oauth2?: {
+          initTokenClient: (config: {
+            client_id: string;
+            scope: string;
+            callback: (response: { access_token?: string; error?: string; error_description?: string }) => void;
+            error_callback?: (error: { type?: string; message?: string }) => void;
+          }) => {
+            requestAccessToken: (overrideConfig?: { prompt?: string }) => void;
+          };
+        };
+      };
+    };
+  }
+}
 
 interface AuthCardProps {
   onLoginSuccess?: () => void;
 }
 
 export const AuthCard: React.FC<AuthCardProps> = ({ onLoginSuccess }) => {
-  const { requestOtp, loginWithOtp, loginWithPassword, signupWithPassword, loginAsDemoUser } = useAuth();
+  const {
+    requestOtp,
+    loginWithOtp,
+    requestEmailOtp,
+    loginWithEmailOtp,
+    loginWithGoogle,
+    loginWithPassword,
+    signupWithPassword,
+  } = useAuth();
 
-  // Top tab: 'auth' | 'finder'
-  const [activeTab, setActiveTab] = useState<'auth' | 'finder'>('auth');
-
-  // Sub-view in auth: 'mobile' | 'otp' | 'email_login' | 'email_signup'
-  const [authView, setAuthView] = useState<'mobile' | 'otp' | 'email_login' | 'email_signup'>('mobile');
+  // Sub-view in auth: 'mobile' | 'email_otp_entry' | 'otp' | 'email_login' | 'email_signup'
+  const [authView, setAuthView] = useState<'mobile' | 'email_otp_entry' | 'otp' | 'email_login' | 'email_signup'>('mobile');
+  const [otpChannel, setOtpChannel] = useState<'mobile' | 'email'>('mobile');
+  const isMobileTab = authView === 'mobile' || (authView === 'otp' && otpChannel === 'mobile');
 
   // Form states
   const [mobileNumber, setMobileNumber] = useState('');
   const [otpDigits, setOtpDigits] = useState<string[]>(['', '', '', '', '', '']);
-  const [receivedOtp, setReceivedOtp] = useState<string | null>(null);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -74,16 +98,42 @@ export const AuthCard: React.FC<AuthCardProps> = ({ onLoginSuccess }) => {
 
     try {
       const fullMobile = `+91${cleanNumber}`;
-      const res = await requestOtp(fullMobile);
-      if (res.otp) {
-        setReceivedOtp(res.otp);
-      }
+      await requestOtp(fullMobile);
+      setOtpChannel('mobile');
       setSuccessMsg(`Verification code sent to +91 ${cleanNumber}`);
       setCountdown(45);
       setOtpDigits(['', '', '', '', '', '']);
       setAuthView('otp');
     } catch (err: any) {
       setErrorMsg(err.message || 'Failed to send OTP. Please check backend connection.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Step 1b: Send Email OTP
+  const handleSendEmailOtp = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const cleanEmail = email.trim().toLowerCase();
+
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setErrorMsg('Please enter a valid email address.');
+      return;
+    }
+
+    setIsLoading(true);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    try {
+      await requestEmailOtp(cleanEmail);
+      setOtpChannel('email');
+      setSuccessMsg(`Verification code sent to ${cleanEmail}`);
+      setCountdown(45);
+      setOtpDigits(['', '', '', '', '', '']);
+      setAuthView('otp');
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Failed to send Email OTP. Please check backend connection.');
     } finally {
       setIsLoading(false);
     }
@@ -138,8 +188,12 @@ export const AuthCard: React.FC<AuthCardProps> = ({ onLoginSuccess }) => {
     setErrorMsg(null);
 
     try {
-      const fullMobile = `+91${getCleanMobile()}`;
-      await loginWithOtp(fullMobile, code, fullName.trim() || undefined);
+      if (otpChannel === 'email') {
+        await loginWithEmailOtp(email.trim().toLowerCase(), code, fullName.trim() || undefined);
+      } else {
+        const fullMobile = `+91${getCleanMobile()}`;
+        await loginWithOtp(fullMobile, code, fullName.trim() || undefined);
+      }
       setSuccessMsg('Successfully authenticated! Welcome to PharmaGrid.');
       if (onLoginSuccess) onLoginSuccess();
     } catch (err: any) {
@@ -200,13 +254,91 @@ export const AuthCard: React.FC<AuthCardProps> = ({ onLoginSuccess }) => {
     }
   };
 
-  // Quick helper to fill demo code for evaluator ease
-  const handleFillDemoCode = () => {
-    if (receivedOtp && receivedOtp.length === 6) {
-      setOtpDigits(receivedOtp.split(''));
-      setErrorMsg(null);
+  // Step 5: Live Google OAuth Sign-In
+  const handleGoogleSignIn = () => {
+    const clientId = (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined)?.trim();
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    if (!clientId) {
+      setErrorMsg(
+        'Google Sign-In is not configured yet. Add VITE_GOOGLE_CLIENT_ID in frontend/.env and restart the frontend.'
+      );
+      return;
     }
+
+    const oauth2 = window.google?.accounts?.oauth2;
+    if (!oauth2) {
+      setErrorMsg('Google Sign-In library is still loading or blocked. Please refresh and try again.');
+      return;
+    }
+
+    setIsLoading(true);
+    const tokenClient = oauth2.initTokenClient({
+      client_id: clientId,
+      scope: 'openid email profile',
+      callback: async (tokenResponse) => {
+        if (tokenResponse.error || !tokenResponse.access_token) {
+          setErrorMsg(tokenResponse.error_description || 'Google Sign-In was cancelled or failed.');
+          setIsLoading(false);
+          return;
+        }
+
+        try {
+          await loginWithGoogle(tokenResponse.access_token);
+          setSuccessMsg('Signed in with Google! Welcome to PharmaGrid.');
+          if (onLoginSuccess) onLoginSuccess();
+        } catch (err: any) {
+          setErrorMsg(err.message || 'Google Sign-In failed on backend.');
+        } finally {
+          setIsLoading(false);
+        }
+      },
+      error_callback: () => {
+        setErrorMsg('Google Sign-In popup was closed or blocked by your browser.');
+        setIsLoading(false);
+      },
+    });
+
+    tokenClient.requestAccessToken({ prompt: 'select_account' });
   };
+
+  const renderGoogleDividerAndButton = () => (
+    <>
+      <div className="auth-divider">
+        <div className="divider-line" />
+        <span className="divider-text">OR</span>
+        <div className="divider-line" />
+      </div>
+
+      <button
+        type="button"
+        className="btn-google"
+        disabled={isLoading}
+        onClick={handleGoogleSignIn}
+      >
+        <svg width="18" height="18" viewBox="0 0 48 48">
+          <path
+            fill="#EA4335"
+            d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+          />
+          <path
+            fill="#4285F4"
+            d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+          />
+          <path
+            fill="#FBBC05"
+            d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+          />
+          <path
+            fill="#34A853"
+            d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+          />
+        </svg>
+        Continue with Google
+      </button>
+    </>
+  );
 
   return (
     <div className="auth-card">
@@ -214,34 +346,31 @@ export const AuthCard: React.FC<AuthCardProps> = ({ onLoginSuccess }) => {
       <div className="segmented-nav-tabs">
         <button
           type="button"
-          className={`nav-tab-btn ${activeTab === 'auth' ? 'active' : ''}`}
+          className={`nav-tab-btn ${isMobileTab ? 'active' : ''}`}
           onClick={() => {
-            setActiveTab('auth');
+            setAuthView('mobile');
             setErrorMsg(null);
+            setSuccessMsg(null);
           }}
         >
-          Login / Sign Up
+          Login with Mobile
         </button>
         <button
           type="button"
-          className={`nav-tab-btn ${activeTab === 'finder' ? 'active' : ''}`}
+          className={`nav-tab-btn ${!isMobileTab ? 'active' : ''}`}
           onClick={() => {
-            setActiveTab('finder');
+            setAuthView('email_otp_entry');
+            setOtpChannel('email');
             setErrorMsg(null);
+            setSuccessMsg(null);
           }}
         >
-          Find Medicines
+          Login with Email
         </button>
       </div>
 
-      {/* View 1: Medicine Finder Preview */}
-      {activeTab === 'finder' && (
-        <MedicineFinderPreview onBackToAuth={() => setActiveTab('auth')} />
-      )}
-
-      {/* View 2: Authentication Flows */}
-      {activeTab === 'auth' && (
-        <>
+      {/* Authentication Flows */}
+      <>
           {/* Alerts */}
           {errorMsg && (
             <div className="alert-box alert-error">
@@ -299,89 +428,7 @@ export const AuthCard: React.FC<AuthCardProps> = ({ onLoginSuccess }) => {
                 )}
               </button>
 
-              {/* OR Divider */}
-              <div className="auth-divider">
-                <div className="divider-line" />
-                <span className="divider-text">OR</span>
-                <div className="divider-line" />
-              </div>
-
-              {/* Google Button */}
-              <button
-                type="button"
-                className="btn-google"
-                onClick={() => {
-                  setErrorMsg(null);
-                  setSuccessMsg('Google OAuth configured. Redirecting to Google Sign-In...');
-                  setTimeout(() => {
-                    setSuccessMsg(null);
-                  }, 2500);
-                }}
-              >
-                {/* Official Google G 4-Color SVG Icon */}
-                <svg width="18" height="18" viewBox="0 0 48 48">
-                  <path
-                    fill="#EA4335"
-                    d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-                  />
-                  <path
-                    fill="#4285F4"
-                    d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-                  />
-                </svg>
-                Continue with Google
-              </button>
-
-              {/* One-Click Instant Sign-In */}
-              <button
-                type="button"
-                style={{
-                  width: '100%',
-                  marginTop: 10,
-                  padding: '11px 16px',
-                  borderRadius: 10,
-                  border: '1.5px solid #bbf7d0',
-                  background: '#f0fdf4',
-                  color: '#15803d',
-                  fontSize: 13,
-                  fontWeight: 700,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 8,
-                  cursor: 'pointer',
-                  transition: 'all 0.2s ease',
-                }}
-                onClick={() => {
-                  loginAsDemoUser();
-                  if (onLoginSuccess) onLoginSuccess();
-                }}
-              >
-                <CheckCircle2 size={16} color="#16a34a" /> Instant Sign-In as Dr. Sagarika Rao
-              </button>
-
-              {/* Email / Password Toggle */}
-              <div className="email-auth-toggle">
-                <button
-                  type="button"
-                  className="btn-link-toggle"
-                  onClick={() => {
-                    setErrorMsg(null);
-                    setSuccessMsg(null);
-                    setAuthView('email_login');
-                  }}
-                >
-                  Or sign in with Email & Password
-                </button>
-              </div>
+              {renderGoogleDividerAndButton()}
 
               {/* Legal Terms Disclaimer */}
               <p className="auth-terms-footer">
@@ -398,41 +445,86 @@ export const AuthCard: React.FC<AuthCardProps> = ({ onLoginSuccess }) => {
             </form>
           )}
 
-          {/* Flow 2: 6-Digit OTP Verification Screen */}
+          {/* Flow 1b: Email OTP Entry */}
+          {authView === 'email_otp_entry' && (
+            <form onSubmit={handleSendEmailOtp}>
+              <div className="form-group">
+                <label className="form-label" htmlFor="emailOtpInput">
+                  Email Address (Gmail)
+                </label>
+                <input
+                  id="emailOtpInput"
+                  type="email"
+                  className="input-field-standard"
+                  style={{ marginBottom: 6 }}
+                  placeholder="name@gmail.com"
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    setErrorMsg(null);
+                  }}
+                  autoComplete="email"
+                  autoFocus
+                />
+                <p className="form-helper-text">
+                  We'll send a 6-digit one-time verification code to your email
+                </p>
+              </div>
+
+              <button
+                type="submit"
+                className="btn-primary-cta"
+                disabled={isLoading || !email.trim()}
+              >
+                {isLoading ? (
+                  <div className="spinner" />
+                ) : (
+                  <>
+                    Continue with OTP
+                    <ArrowRight size={17} strokeWidth={2.3} />
+                  </>
+                )}
+              </button>
+
+              {renderGoogleDividerAndButton()}
+
+              <div className="email-auth-toggle" style={{ marginTop: 14 }}>
+                <button
+                  type="button"
+                  className="btn-link-toggle"
+                  onClick={() => {
+                    setErrorMsg(null);
+                    setSuccessMsg(null);
+                    setAuthView('email_login');
+                  }}
+                >
+                  Or sign in with Email & Password
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Flow 2: 6-Digit OTP Verification Screen (Mobile & Email) */}
           {authView === 'otp' && (
             <div className="otp-step-container">
               <div className="otp-header-row">
                 <div>
                   <div className="otp-title">Enter Verification Code</div>
                   <div className="otp-subtitle">
-                    Sent to +91 {mobileNumber}
+                    Sent to {otpChannel === 'email' ? email.trim().toLowerCase() : `+91 ${mobileNumber}`}
                   </div>
                 </div>
                 <button
                   type="button"
                   className="btn-change-mobile"
                   onClick={() => {
-                    setAuthView('mobile');
+                    setAuthView(otpChannel === 'email' ? 'email_otp_entry' : 'mobile');
                     setErrorMsg(null);
                   }}
                 >
-                  Edit number
+                  {otpChannel === 'email' ? 'Edit email' : 'Edit number'}
                 </button>
               </div>
-
-              {/* Test / Evaluation Helper Banner */}
-              {receivedOtp && (
-                <div className="demo-otp-banner">
-                  <span>Demo Code received:</span>
-                  <span
-                    className="demo-otp-code"
-                    title="Click to auto-fill code"
-                    onClick={handleFillDemoCode}
-                  >
-                    {receivedOtp} (Click to fill)
-                  </span>
-                </div>
-              )}
 
               {/* 6 Digit Input Boxes */}
               <div className="otp-boxes-row" onPaste={handleOtpPaste}>
@@ -491,7 +583,7 @@ export const AuthCard: React.FC<AuthCardProps> = ({ onLoginSuccess }) => {
                   type="button"
                   className="btn-resend-otp"
                   disabled={countdown > 0 || isLoading}
-                  onClick={() => handleSendOtp()}
+                  onClick={() => (otpChannel === 'email' ? handleSendEmailOtp() : handleSendOtp())}
                 >
                   {countdown > 0 ? (
                     `Resend in ${countdown}s`
@@ -507,9 +599,9 @@ export const AuthCard: React.FC<AuthCardProps> = ({ onLoginSuccess }) => {
                 <button
                   type="button"
                   className="btn-link-toggle"
-                  onClick={() => setAuthView('mobile')}
+                  onClick={() => setAuthView(otpChannel === 'email' ? 'email_otp_entry' : 'mobile')}
                 >
-                  ← Back to phone entry
+                  {otpChannel === 'email' ? '← Back to email entry' : '← Back to phone entry'}
                 </button>
               </div>
             </div>
@@ -566,10 +658,10 @@ export const AuthCard: React.FC<AuthCardProps> = ({ onLoginSuccess }) => {
                   className="btn-link-toggle"
                   onClick={() => {
                     setErrorMsg(null);
-                    setAuthView('mobile');
+                    setAuthView('email_otp_entry');
                   }}
                 >
-                  Use Mobile OTP
+                  Use Email OTP
                 </button>
               </div>
             </form>
@@ -681,16 +773,15 @@ export const AuthCard: React.FC<AuthCardProps> = ({ onLoginSuccess }) => {
                   className="btn-link-toggle"
                   onClick={() => {
                     setErrorMsg(null);
-                    setAuthView('mobile');
+                    setAuthView('email_otp_entry');
                   }}
                 >
-                  Use Mobile OTP
+                  Use Email OTP
                 </button>
               </div>
             </form>
           )}
-        </>
-      )}
+      </>
     </div>
   );
 };

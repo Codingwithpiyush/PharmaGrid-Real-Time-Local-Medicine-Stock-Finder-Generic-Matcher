@@ -19,6 +19,8 @@ import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
 import augmentinImg from '../assets/augmentin.jpg';
 import type { MedicineSearchResult } from '../types/medicine';
+import { addToCart, getCartCount } from '../utils/cartStore';
+import { getStoredLiveLocation } from '../utils/liveLocation';
 import '../styles/medicineDetails.css';
 
 interface PharmacyStockRow {
@@ -53,9 +55,13 @@ export const MedicineDetailsPage: React.FC<MedicineDetailsPageProps> = ({
   onNavigateToPharmacies: _onNavigateToPharmacies,
   onProceedToCart,
 }) => {
-  const [cartCount, setCartCount] = useState<number>(3);
+  const [cartCount, setCartCount] = useState<number>(() => getCartCount());
   const [filterMode, setFilterMode] = useState<'all' | 'nearest' | 'bestPrice'>('all');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const liveLocLabel = (() => {
+    const loc = getStoredLiveLocation();
+    return loc.label && loc.label !== 'Detecting location...' ? loc.label : 'your live area';
+  })();
 
   const showNotification = (msg: string) => {
     setToastMessage(msg);
@@ -127,7 +133,17 @@ export const MedicineDetailsPage: React.FC<MedicineDetailsPageProps> = ({
   });
 
   const handleReserve = (pharmacyName: string, price: number) => {
-    setCartCount((c) => c + 1);
+    addToCart({
+      id: medicine?.id || medName,
+      name: medName,
+      brandTag: medicine?.prescriptionRequired ? 'Rx Required' : 'OTC Verified',
+      details: `${activeIng} • ${mfgName}`,
+      batch: 'Batch Verified • 2-Hour Hold',
+      price,
+      pharmacyName,
+      distanceText: 'within 5 km',
+    });
+    setCartCount(getCartCount());
     showNotification(
       `Instant 2-Hour Hold confirmed at ${pharmacyName} (₹${price.toFixed(
         2
@@ -141,7 +157,17 @@ export const MedicineDetailsPage: React.FC<MedicineDetailsPageProps> = ({
   };
 
   const handleAddToCart = () => {
-    setCartCount((c) => c + 1);
+    addToCart({
+      id: medicine?.id || medName,
+      name: medName,
+      brandTag: medicine?.prescriptionRequired ? 'Rx Required' : 'OTC Verified',
+      details: `${activeIng} • ${mfgName}`,
+      batch: 'Batch Verified',
+      price: currentPrice,
+      pharmacyName: 'Nearby Verified Pharmacy',
+      distanceText: 'within 5 km',
+    });
+    setCartCount(getCartCount());
     showNotification(`Added 1 pack of ${medName} to your cart.`);
   };
 
@@ -190,7 +216,7 @@ export const MedicineDetailsPage: React.FC<MedicineDetailsPageProps> = ({
           <ShieldCheck size={16} color="#056b46" strokeWidth={2.4} />
           <span>
             <strong>Verified Pharmaceutical Inventory :</strong> Real-time stock checked across{' '}
-            <strong>14 licensed dispensaries</strong> in Indiranagar, Bengaluru.
+            <strong>nearby licensed dispensaries</strong> in {liveLocLabel}.
           </span>
         </div>
         <div className="pg-ticker-right">

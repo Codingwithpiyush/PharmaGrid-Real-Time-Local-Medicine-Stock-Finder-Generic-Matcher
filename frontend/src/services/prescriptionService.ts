@@ -2,6 +2,20 @@ import type { PrescriptionData, PrescriptionItem } from '../types/prescription';
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8081';
 
+function getActivePatientName(): string {
+  try {
+    const raw = localStorage.getItem('pharmagrid_user');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed?.fullName) return parsed.fullName;
+      if (parsed?.email) return parsed.email.split('@')[0];
+    }
+  } catch {
+    // Ignore
+  }
+  return 'Patient';
+}
+
 const DEFAULT_ITEMS: PrescriptionItem[] = [
   {
     id: 1,
@@ -91,7 +105,7 @@ export const prescriptionService = {
         pagesDetected: isPdf ? 2 : 1,
         status: 'Ready for OCR review',
         doctorName: 'Dr. Ramesh Sharma, M.D.',
-        patientName: 'Dr. Sagarika Rao',
+        patientName: getActivePatientName(),
         uploadedAt: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
         items: DEFAULT_ITEMS,
         previewUrl: URL.createObjectURL(file),
@@ -120,10 +134,10 @@ export const prescriptionService = {
       pagesDetected: 2,
       status: 'Ready for OCR review',
       doctorName: 'Dr. Ramesh Sharma, M.D.',
-      patientName: 'Dr. Sagarika Rao',
+      patientName: getActivePatientName(),
       uploadedAt: 'Today',
       items: DEFAULT_ITEMS,
-      notes: 'Automatic itemization synchronized with Apollo & MedPlus live inventories.',
+      notes: 'Automatic itemization synchronized with nearby pharmacy live inventories.',
     };
   },
 
@@ -152,7 +166,7 @@ export const prescriptionService = {
       pagesDetected: 2,
       status: 'Ready for OCR review',
       doctorName: 'Dr. Ramesh Sharma, M.D.',
-      patientName: 'Dr. Sagarika Rao',
+      patientName: getActivePatientName(),
       items: DEFAULT_ITEMS,
     };
   },

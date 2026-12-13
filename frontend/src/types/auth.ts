@@ -21,7 +21,7 @@ export interface OtpSendResponse {
   success: boolean;
   message: string;
   mobile?: string;
-  otp?: string;
+  email?: string;
   error?: string;
 }
 

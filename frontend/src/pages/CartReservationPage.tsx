@@ -16,17 +16,14 @@ import {
 } from 'lucide-react';
 import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
+import { getStoredLiveLocation } from '../utils/liveLocation';
+import {
+  getCartItems,
+  updateCartItemQty,
+  removeFromCart,
+  type CartItem,
+} from '../utils/cartStore';
 import '../styles/checkoutFlow.css';
-
-interface CartItem {
-  id: number;
-  name: string;
-  brandTag: string;
-  details: string;
-  batch: string;
-  price: number;
-  quantity: number;
-}
 
 interface CartReservationPageProps {
   onNavigateTab?: (tab: string) => void;
@@ -41,6 +38,10 @@ export const CartReservationPage: React.FC<CartReservationPageProps> = ({
 }) => {
   const [fulfillmentMode, setFulfillmentMode] = useState<'delivery' | 'pickup'>('delivery');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [liveLocLabel, setLiveLocLabel] = useState<string>(() => {
+    const loc = getStoredLiveLocation();
+    return loc.label && loc.label !== 'Detecting location...' ? loc.label : 'Your Live Area';
+  });
 
   // 15-Minute Countdown Timer
   const [secondsRemaining, setSecondsRemaining] = useState<number>(14 * 60 + 55);
@@ -58,35 +59,22 @@ export const CartReservationPage: React.FC<CartReservationPageProps> = ({
     return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
 
-  const [items, setItems] = useState<CartItem[]>([
-    {
-      id: 1,
-      name: 'Amoxyclav 625mg',
-      brandTag: 'Cipla Generic',
-      details: 'Strip of 10 tablets • Amoxicillin + Clavulanic Acid',
-      batch: 'Batch #AP-2901 • Exp: 08/26',
-      price: 73.5,
-      quantity: 1,
-    },
-    {
-      id: 2,
-      name: 'Pantoprazole 40mg',
-      brandTag: 'Standard Release',
-      details: 'Strip of 10 tablets • Gastro-resistant formulation',
-      batch: 'Batch #PL-8831 • Exp: 11/26',
-      price: 28.0,
-      quantity: 1,
-    },
-    {
-      id: 3,
-      name: 'Dolo 650mg',
-      brandTag: 'Micro Labs',
-      details: 'Strip of 15 tablets • Paracetamol IP 650mg',
-      batch: 'Batch #DL-4409 • Exp: 01/27',
-      price: 32.0,
-      quantity: 1,
-    },
-  ]);
+  const [items, setItems] = useState<CartItem[]>(() => getCartItems());
+
+  useEffect(() => {
+    const syncCart = () => setItems(getCartItems());
+    const syncLoc = (e: any) => {
+      if (e.detail?.label && e.detail.label !== 'Detecting location...') {
+        setLiveLocLabel(e.detail.label);
+      }
+    };
+    window.addEventListener('pg_cart_updated', syncCart);
+    window.addEventListener('pg_live_location_updated', syncLoc);
+    return () => {
+      window.removeEventListener('pg_cart_updated', syncCart);
+      window.removeEventListener('pg_live_location_updated', syncLoc);
+    };
+  }, []);
 
   const showNotification = (msg: string) => {
     setToastMessage(msg);
@@ -95,22 +83,21 @@ export const CartReservationPage: React.FC<CartReservationPageProps> = ({
     }, 4000);
   };
 
-  const handleQty = (id: number, delta: number) => {
-    setItems((prev) =>
-      prev.map((item) =>
-        item.id === id ? { ...item, quantity: Math.max(1, item.quantity + delta) } : item
-      )
-    );
+  const handleQty = (id: string | number, delta: number) => {
+    setItems(updateCartItemQty(id, delta));
   };
 
-  const handleDelete = (id: number, name: string) => {
-    setItems((prev) => prev.filter((item) => item.id !== id));
+  const handleDelete = (id: string | number, name: string) => {
+    setItems(removeFromCart(id));
     showNotification(`Removed ${name} from your reservation hold.`);
   };
 
+  const totalUnits = items.reduce((sum, it) => sum + it.quantity, 0);
   const subtotal = items.reduce((sum, it) => sum + it.price * it.quantity, 0);
-  const deliveryCharge = fulfillmentMode === 'delivery' ? 25.0 : 0.0;
+  const deliveryCharge = items.length === 0 ? 0 : fulfillmentMode === 'delivery' ? (subtotal >= 200 ? 0 : 25.0) : 0.0;
   const total = subtotal + deliveryCharge;
+  const activePharmacyName = items.find((i) => i.pharmacyName)?.pharmacyName || `Verified Pharmacy (${liveLocLabel})`;
+  const activeDistanceText = items.find((i) => i.distanceText)?.distanceText || 'within 5 km';
 
   return (
     <div className="pg-flow-page">
@@ -146,7 +133,7 @@ export const CartReservationPage: React.FC<CartReservationPageProps> = ({
         onTabChange={(tab) => {
           if (onNavigateTab) onNavigateTab(tab);
         }}
-        cartCount={items.length}
+        cartCount={totalUnits}
       />
 
       <main className="pg-flow-main">
@@ -160,7 +147,7 @@ export const CartReservationPage: React.FC<CartReservationPageProps> = ({
             <h1 className="pg-flow-title" style={{ margin: '2px 0 6px' }}>My Cart &amp; Reservation</h1>
             <div style={{ fontSize: 14, color: '#64748b', display: 'flex', alignItems: 'center', gap: 6 }}>
               <Building2 size={15} color="#056b46" />
-              <span>Fulfilling from <strong>Apollo Pharmacy, Indiranagar</strong> (0.4 km away)</span>
+              <span>Fulfilling from <strong>{activePharmacyName}</strong> ({activeDistanceText})</span>
             </div>
           </div>
 
@@ -201,7 +188,38 @@ export const CartReservationPage: React.FC<CartReservationPageProps> = ({
               </div>
             </div>
 
-            {items.map((item) => (
+            {items.length === 0 ? (
+              <div
+                style={{
+                  background: '#ffffff',
+                  border: '1.5px dashed #cbd5e1',
+                  borderRadius: 16,
+                  padding: '32px 24px',
+                  textAlign: 'center',
+                  marginBottom: 20,
+                }}
+              >
+                <ShoppingBag size={30} color="#94a3b8" style={{ marginBottom: 8 }} />
+                <div style={{ fontSize: 16, fontWeight: 800, color: '#0e1e38', marginBottom: 6 }}>
+                  No medicines reserved in your cart yet
+                </div>
+                <p style={{ fontSize: 13.5, color: '#64748b', margin: '0 0 16px' }}>
+                  Search medicines or compare nearby medical stores within 5 km of {liveLocLabel} to add items.
+                </p>
+                <button
+                  type="button"
+                  className="pg-btn-choose-generic"
+                  style={{ width: 'auto', display: 'inline-flex', padding: '10px 20px' }}
+                  onClick={() => {
+                    if (onContinueShopping) onContinueShopping();
+                    else if (onNavigateTab) onNavigateTab('find');
+                  }}
+                >
+                  Browse Medicines <ArrowRight size={15} />
+                </button>
+              </div>
+            ) : (
+              items.map((item) => (
               <div key={item.id} className="pg-cart-item-card">
                 <div className="pg-cart-item-left">
                   <div className="pg-cart-item-icon">
@@ -215,14 +233,16 @@ export const CartReservationPage: React.FC<CartReservationPageProps> = ({
                       </span>
                     </div>
                     <div className="pg-cart-item-sub">{item.details}</div>
-                    <div className="pg-cart-batch-tag">{item.batch}</div>
+                    <div className="pg-cart-batch-tag">
+                      {item.pharmacyName ? `${item.pharmacyName} • ` : ''}{item.batch}
+                    </div>
                   </div>
                 </div>
 
                 <div className="pg-cart-item-right">
                   <div className="pg-cart-price-block">
                     <div className="pg-cart-price-num">₹{(item.price * item.quantity).toFixed(2)}</div>
-                    <div className="pg-cart-price-rate">₹{item.price.toFixed(2)} / strip</div>
+                    <div className="pg-cart-price-rate">₹{item.price.toFixed(2)} / unit</div>
                   </div>
 
                   <div className="pg-stepper-inner">
@@ -253,7 +273,8 @@ export const CartReservationPage: React.FC<CartReservationPageProps> = ({
                   </button>
                 </div>
               </div>
-            ))}
+            ))
+            )}
 
             {/* Fulfillment Mode */}
             <div className="pg-fulfillment-card">
@@ -262,7 +283,7 @@ export const CartReservationPage: React.FC<CartReservationPageProps> = ({
                 <Truck size={18} color="#056b46" />
               </div>
               <p className="pg-fulfillment-subtitle">
-                Choose how you wish to receive your medication from Apollo Pharmacy
+                Choose how you wish to receive your medication from {activePharmacyName}
               </p>
 
               <div className="pg-fulfillment-options-grid">
@@ -280,7 +301,7 @@ export const CartReservationPage: React.FC<CartReservationPageProps> = ({
                     45-min courier delivery direct to your doorstep with cold-chain packaging.
                   </p>
                   <div className="pg-fulfillment-opt-footer">
-                    <span style={{ color: '#0e1e38' }}>Fee: ₹25.00</span>
+                    <span style={{ color: '#0e1e38' }}>{subtotal >= 200 ? 'FREE over ₹200' : 'Fee: ₹25.00'}</span>
                     <span style={{ color: '#056b46', background: '#dcfce7', padding: '2px 8px', borderRadius: 4 }}>
                       Speed Dispatch
                     </span>
@@ -298,7 +319,7 @@ export const CartReservationPage: React.FC<CartReservationPageProps> = ({
                     Reserve for Pharmacy Pickup
                   </div>
                   <p className="pg-fulfillment-opt-desc">
-                    Packed and reserved at Apollo Pharmacy counter within 15 minutes.
+                    Packed and reserved at {activePharmacyName} counter within 15 minutes.
                   </p>
                   <div className="pg-fulfillment-opt-footer">
                     <span style={{ color: '#056b46' }}>FREE Pickup</span>
@@ -323,7 +344,7 @@ export const CartReservationPage: React.FC<CartReservationPageProps> = ({
                 lineHeight: 1.5,
               }}
             >
-              All generic substitutions are chemically bioequivalent to brand-name prescriptions under CDSCO norms. Pharmacist Dr. Mohan at Apollo Indiranagar will re-inspect batch integrity prior to sealing.
+              All generic substitutions are chemically bioequivalent to brand-name prescriptions under CDSCO norms. The dispensing pharmacist at {activePharmacyName} will inspect batch expiry prior to sealing.
             </div>
           </div>
 
@@ -336,7 +357,7 @@ export const CartReservationPage: React.FC<CartReservationPageProps> = ({
               </div>
 
               <div className="pg-summary-stat-line">
-                <span className="pg-summary-stat-label">Items Subtotal ({items.length})</span>
+                <span className="pg-summary-stat-label">Items Subtotal ({totalUnits})</span>
                 <span className="pg-summary-stat-val">₹{subtotal.toFixed(2)}</span>
               </div>
 
@@ -347,10 +368,12 @@ export const CartReservationPage: React.FC<CartReservationPageProps> = ({
                 </span>
               </div>
 
-              <div className="pg-free-del-progress">
-                <Truck size={14} />
-                <span>Add <strong>₹66.50</strong> more for Free Delivery!</span>
-              </div>
+              {fulfillmentMode === 'delivery' && subtotal > 0 && subtotal < 200 && (
+                <div className="pg-free-del-progress">
+                  <Truck size={14} />
+                  <span>Add <strong>₹{(200 - subtotal).toFixed(2)}</strong> more for Free Delivery!</span>
+                </div>
+              )}
 
               <div className="pg-summary-stat-line">
                 <span className="pg-summary-stat-label">Applied Pharmacist Verification</span>

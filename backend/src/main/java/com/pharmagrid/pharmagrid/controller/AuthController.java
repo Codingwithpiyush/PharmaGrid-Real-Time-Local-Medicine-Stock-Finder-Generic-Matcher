@@ -3,6 +3,7 @@ package com.pharmagrid.pharmagrid.controller;
 import com.pharmagrid.pharmagrid.entity.User;
 import com.pharmagrid.pharmagrid.repository.UserRepository;
 import com.pharmagrid.pharmagrid.security.JwtService;
+import com.pharmagrid.pharmagrid.service.GoogleAuthService;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -10,7 +11,6 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
-import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.Optional;
 
@@ -21,11 +21,16 @@ public class AuthController {
 
     private final JwtService jwtService;
     private final UserRepository userRepository;
+    private final GoogleAuthService googleAuthService;
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
-    public AuthController(JwtService jwtService, UserRepository userRepository) {
+    public AuthController(
+            JwtService jwtService,
+            UserRepository userRepository,
+            GoogleAuthService googleAuthService) {
         this.jwtService = jwtService;
         this.userRepository = userRepository;
+        this.googleAuthService = googleAuthService;
     }
 
     @PostMapping("/signup")
@@ -155,6 +160,47 @@ public class AuthController {
                         "role", user.getRole().name()
                 )
         ));
+    }
+
+    @PostMapping("/google")
+    public ResponseEntity<?> loginWithGoogle(@RequestBody Map<String, String> request) {
+        String accessToken = request.get("accessToken");
+        try {
+            GoogleAuthService.GoogleProfile profile = googleAuthService.verifyAccessToken(accessToken);
+
+            User user = userRepository.findByEmail(profile.email()).orElseGet(() -> {
+                User newUser = new User();
+                newUser.setEmail(profile.email());
+                newUser.setFullName(profile.fullName());
+                newUser.setRole(User.Role.PATIENT);
+                newUser.setEnabled(true);
+                return userRepository.save(newUser);
+            });
+
+            if (!user.isEnabled()) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                        .body(Map.of("error", "This account has been disabled. Please contact support."));
+            }
+
+            String token = jwtService.generateToken(user.getId().toString(), user.getRole().name());
+
+            return ResponseEntity.ok(Map.of(
+                    "success", true,
+                    "message", "Google login successful",
+                    "token", token,
+                    "user", Map.of(
+                            "id", user.getId(),
+                            "fullName", user.getFullName(),
+                            "email", user.getEmail() != null ? user.getEmail() : "",
+                            "mobileNumber", user.getMobileNumber() != null ? user.getMobileNumber() : "",
+                            "role", user.getRole().name()
+                    )
+            ));
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", ex.getMessage()));
+        } catch (IllegalStateException ex) {
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(Map.of("error", ex.getMessage()));
+        }
     }
 
     @GetMapping("/me")

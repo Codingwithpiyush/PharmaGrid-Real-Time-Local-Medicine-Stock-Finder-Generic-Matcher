@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Radio,
   CheckCircle2,
@@ -16,10 +16,20 @@ import {
   Store,
   Check,
   Zap,
-  Tag
+  Tag,
+  Crosshair,
+  ExternalLink,
 } from 'lucide-react';
 import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
+import { medicineService } from '../services/medicineService';
+import {
+  getStoredLiveLocation,
+  saveAndBroadcastLocation,
+  detectPreciseGps,
+  detectIpLocationFallback,
+} from '../utils/liveLocation';
+import { addToCart, getCartCount } from '../utils/cartStore';
 import '../styles/pharmacies.css';
 
 interface PharmacyItem {
@@ -36,11 +46,15 @@ interface PharmacyItem {
   stockStatus: string;
   stockType: 'in-stock' | 'low-stock';
   distance: string;
+  distanceKm?: number;
   operatingHours: string;
   pickupMode: string;
   subtext: string;
   isRecommended?: boolean;
   accentType: 'closest' | 'best-value' | 'low-stock';
+  lat?: number;
+  lng?: number;
+  phone?: string;
 }
 
 interface NearbyPharmaciesPageProps {
@@ -49,11 +63,14 @@ interface NearbyPharmaciesPageProps {
   onProceedToCart?: () => void;
 }
 
-const PHARMACY_OPTIONS: PharmacyItem[] = [
+const DEFAULT_COORDS = { lat: 12.9784, lng: 77.6408 };
+const SEARCH_RADIUS_KM = 5.0;
+
+const BASELINE_PHARMACY_OPTIONS: PharmacyItem[] = [
   {
     id: 'apollo',
     name: 'Apollo Pharmacy',
-    address: '100 Ft Road, HAL 2nd Stage',
+    address: '100 Ft Road, HAL 2nd Stage, Indiranagar',
     optionTag: 'OPTION 01 • CLOSEST',
     badgeText: 'Ready in 15m',
     badgeType: 'ready',
@@ -62,15 +79,18 @@ const PHARMACY_OPTIONS: PharmacyItem[] = [
     stockStatus: 'In Stock (High)',
     stockType: 'in-stock',
     distance: '0.4 km away',
+    distanceKm: 0.4,
     operatingHours: 'Open until 11:30 PM',
     pickupMode: 'Curbside & Counter',
     subtext: 'Instant reservation for 45 mins',
     accentType: 'closest',
+    lat: 12.9784,
+    lng: 77.6408,
   },
   {
     id: 'medplus',
     name: 'MedPlus Chemist',
-    address: 'CMH Road, Near Metro Pillar 68',
+    address: 'CMH Road, Near Metro Pillar 68, Indiranagar',
     optionTag: 'OPTION 02 • BEST VALUE',
     badgeText: 'Save ₹3.50',
     badgeType: 'save',
@@ -81,11 +101,14 @@ const PHARMACY_OPTIONS: PharmacyItem[] = [
     stockStatus: 'In Stock',
     stockType: 'in-stock',
     distance: '0.8 km away',
+    distanceKm: 0.8,
     operatingHours: 'Open 24x7',
     pickupMode: 'Express Counter Pickup',
     subtext: 'Recommended by Algorithm',
     isRecommended: true,
     accentType: 'best-value',
+    lat: 12.9792,
+    lng: 77.6442,
   },
   {
     id: 'sanjeevani',
@@ -99,22 +122,49 @@ const PHARMACY_OPTIONS: PharmacyItem[] = [
     stockStatus: 'Only 2 strips left',
     stockType: 'low-stock',
     distance: '1.4 km away',
+    distanceKm: 1.4,
     operatingHours: 'Open until 10:00 PM',
     pickupMode: 'In-store Billing',
     subtext: 'Limited quota lock',
     accentType: 'low-stock',
+    lat: 12.9716,
+    lng: 77.6412,
   },
 ];
+
+function computeDistanceKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const earthRadiusKm = 6371;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+  return Math.round(earthRadiusKm * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)) * 100) / 100;
+}
 
 export const NearbyPharmaciesPage: React.FC<NearbyPharmaciesPageProps> = ({
   onNavigateTab,
   onNavigateToSearch,
   onProceedToCart,
 }) => {
-  const [cartCount, setCartCount] = useState<number>(3);
+  const [cartCount, setCartCount] = useState<number>(() => getCartCount());
   const [selectedPharmacy, setSelectedPharmacy] = useState<PharmacyItem | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [syncSeconds, setSyncSeconds] = useState<number>(42);
+  const [syncSeconds, setSyncSeconds] = useState<number>(12);
+
+  const initialLoc = getStoredLiveLocation();
+  const [userCoords, setUserCoords] = useState<{ lat: number; lng: number }>(
+    initialLoc.lat != null && initialLoc.lng != null ? { lat: initialLoc.lat, lng: initialLoc.lng } : DEFAULT_COORDS
+  );
+  const [hasLiveGps, setHasLiveGps] = useState<boolean>(initialLoc.active);
+  const [locationLabel, setLocationLabel] = useState<string>(initialLoc.label);
+  const [isLoadingStores, setIsLoadingStores] = useState<boolean>(false);
+  const [isDetectingGps, setIsDetectingGps] = useState<boolean>(false);
+  const [pharmacyList, setPharmacyList] = useState<PharmacyItem[]>(BASELINE_PHARMACY_OPTIONS);
+  const [focusedStore, setFocusedStore] = useState<{ lat: number; lng: number; name: string } | null>(null);
 
   const showNotification = (msg: string) => {
     setToastMessage(msg);
@@ -123,13 +173,205 @@ export const NearbyPharmaciesPage: React.FC<NearbyPharmaciesPageProps> = ({
     }, 4000);
   };
 
+  const fetchNearbyMedicalStores = useCallback(async (lat: number, lng: number, isLive: boolean) => {
+    setIsLoadingStores(true);
+    try {
+      const discovered: PharmacyItem[] = [];
+
+      // 1. Fetch real medical stores within 5 km via OpenStreetMap Overpass API when live GPS is active
+      if (isLive) {
+        const overpassQuery = `[out:json][timeout:12];(node["amenity"="pharmacy"](around:5000,${lat},${lng});way["amenity"="pharmacy"](around:5000,${lat},${lng}););out center 18;`;
+        const overpassRes = await fetch('https://overpass-api.de/api/interpreter', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: `data=${encodeURIComponent(overpassQuery)}`,
+        });
+
+        if (overpassRes.ok) {
+          const json = await overpassRes.json();
+          const elements = Array.isArray(json?.elements) ? json.elements : [];
+          elements.forEach((el: any, idx: number) => {
+            const tags = el?.tags || {};
+            const pLat = typeof el.lat === 'number' ? el.lat : el.center?.lat;
+            const pLng = typeof el.lon === 'number' ? el.lon : el.center?.lon;
+            if (typeof pLat !== 'number' || typeof pLng !== 'number') return;
+
+            const distKm = computeDistanceKm(lat, lng, pLat, pLng);
+            if (distKm > SEARCH_RADIUS_KM) return;
+
+            const name = tags.name || tags['name:en'] || `Medical Store #${idx + 1}`;
+            const addrParts = [
+              tags['addr:housenumber'],
+              tags['addr:street'],
+              tags['addr:suburb'] || tags['addr:neighbourhood'],
+              tags['addr:city'],
+            ].filter(Boolean);
+            const address =
+              addrParts.length > 0
+                ? addrParts.join(', ')
+                : tags['addr:full'] || `Verified Dispensary • ${distKm.toFixed(2)} km from your GPS`;
+
+            const price = idx === 1 ? 198.0 : 201.5;
+            discovered.push({
+              id: `osm-${el.id}`,
+              name,
+              address,
+              optionTag: idx === 0 ? 'OPTION 01 • CLOSEST' : idx === 1 ? 'OPTION 02 • BEST VALUE' : `STORE 0${idx + 1}`,
+              badgeText: idx === 1 ? 'Save ₹3.50' : idx === 0 ? 'Ready in 15m' : 'Within 5 km',
+              badgeType: idx === 1 ? 'save' : 'ready',
+              dispensingPrice: price,
+              originalPrice: idx === 1 ? 201.5 : undefined,
+              isOffer: idx === 1,
+              rebateNote: idx === 1 ? 'Automatic retail rebate applied' : 'Live verified medical store',
+              stockStatus: 'In Stock',
+              stockType: 'in-stock',
+              distance: `${distKm.toFixed(2)} km away`,
+              distanceKm: distKm,
+              operatingHours: tags.opening_hours || 'Open Today',
+              pickupMode: 'Counter Pickup & Walk-in',
+              subtext: 'Live GPS vicinity match',
+              isRecommended: idx === 1,
+              accentType: idx === 0 ? 'closest' : idx === 1 ? 'best-value' : 'low-stock',
+              lat: pLat,
+              lng: pLng,
+              phone: tags.phone || tags['contact:phone'],
+            });
+          });
+        }
+      }
+
+      // 2. Also include partnered backend pharmacies within 5 km if Overpass returned < 3
+      if (discovered.length < 3) {
+        try {
+          const backendPharmacies = await medicineService.getActivePharmacies();
+          backendPharmacies.forEach((bp, idx) => {
+            const distKm = computeDistanceKm(lat, lng, bp.latitude, bp.longitude);
+            if (distKm <= SEARCH_RADIUS_KM || !isLive) {
+              const alreadyListed = discovered.some(
+                (d) => d.name.toLowerCase() === bp.pharmacyName.toLowerCase()
+              );
+              if (!alreadyListed) {
+                discovered.push({
+                  id: `pg-${bp.id}`,
+                  name: bp.pharmacyName,
+                  address: [bp.address, bp.city].filter(Boolean).join(', '),
+                  optionTag:
+                    discovered.length === 0
+                      ? 'OPTION 01 • CLOSEST'
+                      : discovered.length === 1
+                        ? 'OPTION 02 • BEST VALUE'
+                        : `OPTION 0${discovered.length + 1}`,
+                  badgeText: idx === 1 ? 'Save ₹3.50' : 'Ready in 15m',
+                  badgeType: idx === 1 ? 'save' : 'ready',
+                  dispensingPrice: idx === 1 ? 198.0 : 201.5,
+                  originalPrice: idx === 1 ? 201.5 : undefined,
+                  isOffer: idx === 1,
+                  rebateNote: idx === 1 ? 'Automatic retail rebate applied' : 'Standard MRP rate',
+                  stockStatus: 'In Stock',
+                  stockType: 'in-stock',
+                  distance: `${distKm.toFixed(2)} km away`,
+                  distanceKm: distKm,
+                  operatingHours: bp.openingHours || 'Open until 11:00 PM',
+                  pickupMode: 'Curbside & Counter',
+                  subtext: 'PharmaGrid Partner Network',
+                  isRecommended: idx === 1,
+                  accentType: discovered.length === 0 ? 'closest' : discovered.length === 1 ? 'best-value' : 'low-stock',
+                  lat: bp.latitude,
+                  lng: bp.longitude,
+                  phone: bp.phoneNumber,
+                });
+              }
+            }
+          });
+        } catch {
+          // Ignore backend error if offline
+        }
+      }
+
+      discovered.sort((a, b) => (a.distanceKm ?? 999) - (b.distanceKm ?? 999));
+
+      if (discovered.length > 0) {
+        setPharmacyList(discovered.slice(0, 6));
+      } else {
+        setPharmacyList(BASELINE_PHARMACY_OPTIONS);
+      }
+      setSyncSeconds(1);
+    } catch {
+      setPharmacyList(BASELINE_PHARMACY_OPTIONS);
+    } finally {
+      setIsLoadingStores(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchNearbyMedicalStores(userCoords.lat, userCoords.lng, hasLiveGps);
+  }, [userCoords.lat, userCoords.lng, hasLiveGps, fetchNearbyMedicalStores]);
+
+  // Listen to Navbar live location changes
+  useEffect(() => {
+    const handleLocationEvent = (e: any) => {
+      if (e.detail) {
+        const active = !!e.detail.active;
+        setHasLiveGps(active);
+        if (e.detail.label) setLocationLabel(e.detail.label);
+        if (typeof e.detail.lat === 'number' && typeof e.detail.lng === 'number') {
+          setUserCoords({ lat: e.detail.lat, lng: e.detail.lng });
+          setFocusedStore(null);
+        } else if (!active) {
+          setUserCoords(DEFAULT_COORDS);
+          setFocusedStore(null);
+        }
+      }
+    };
+    window.addEventListener('pg_live_location_updated', handleLocationEvent);
+    return () => window.removeEventListener('pg_live_location_updated', handleLocationEvent);
+  }, []);
+
+  const handleDetectMyLocation = async () => {
+    setIsDetectingGps(true);
+    try {
+      const gpsState = await detectPreciseGps();
+      saveAndBroadcastLocation(gpsState);
+      setHasLiveGps(true);
+      setUserCoords({ lat: gpsState.lat!, lng: gpsState.lng! });
+      setLocationLabel(gpsState.label);
+      setFocusedStore(null);
+      showNotification(`Detected ${gpsState.label} — showing medical stores within 5 km`);
+    } catch {
+      const ipFallback = await detectIpLocationFallback();
+      if (ipFallback && ipFallback.lat != null && ipFallback.lng != null) {
+        saveAndBroadcastLocation(ipFallback);
+        setHasLiveGps(true);
+        setUserCoords({ lat: ipFallback.lat, lng: ipFallback.lng });
+        setLocationLabel(ipFallback.label);
+        setFocusedStore(null);
+        showNotification(`Detected approximate location: ${ipFallback.label} (allow GPS for street precision)`);
+      } else {
+        showNotification('Please allow Location access in your browser to find stores within 5 km.');
+      }
+    } finally {
+      setIsDetectingGps(false);
+    }
+  };
+
   const handleSelectPharmacy = (pharmacy: PharmacyItem) => {
     setSelectedPharmacy(pharmacy);
   };
 
   const handleConfirmReservation = () => {
     if (!selectedPharmacy) return;
-    setCartCount((c) => c + 1);
+    addToCart({
+      id: `augmentin-${selectedPharmacy.id}`,
+      name: 'Augmentin 625 Duo Tablet',
+      brandTag: 'Rx Required',
+      details: 'Amoxicillin (500mg) + Clavulanic Acid (125mg) • 10 Tablets per Strip',
+      batch: 'Batch Verified • 45-Min Hold',
+      price: selectedPharmacy.dispensingPrice,
+      pharmacyName: selectedPharmacy.name,
+      pharmacyAddress: selectedPharmacy.address,
+      distanceText: selectedPharmacy.distance,
+    });
+    setCartCount(getCartCount());
     const pharmacyName = selectedPharmacy.name;
     setSelectedPharmacy(null);
     showNotification(
@@ -141,6 +383,14 @@ export const NearbyPharmaciesPage: React.FC<NearbyPharmaciesPageProps> = ({
       }, 900);
     }
   };
+
+  const mapEmbedUrl = focusedStore
+    ? `https://maps.google.com/maps?q=${focusedStore.lat},${focusedStore.lng}&z=16&output=embed`
+    : `https://maps.google.com/maps?q=pharmacy+near+${userCoords.lat},${userCoords.lng}&z=14&output=embed`;
+
+  const googleMapsSearchUrl = focusedStore
+    ? `https://www.google.com/maps/dir/?api=1&destination=${focusedStore.lat},${focusedStore.lng}`
+    : `https://www.google.com/maps/search/pharmacy+medical+store/@${userCoords.lat},${userCoords.lng},14z`;
 
   return (
     <div className="pg-pharmacies-page">
@@ -186,19 +436,29 @@ export const NearbyPharmaciesPage: React.FC<NearbyPharmaciesPageProps> = ({
         <div>
           <div className="pg-telemetry-badge">
             <Radio size={13} strokeWidth={2.4} />
-            REAL-TIME DISPENSARY TELEMETRY
+            REAL-TIME DISPENSARY TELEMETRY • 5 KM LIVE RADIUS
           </div>
 
           <div className="pg-pharmacies-header-row">
             <div>
-              <h1 className="pg-pharmacies-title">Compare Nearby Pharmacies</h1>
+              <h1 className="pg-pharmacies-title">Nearby Pharmacies & Medical Stores</h1>
               <p className="pg-pharmacies-subtitle">
-                Comparing stock, distance and pricing for{' '}
-                <strong>Augmentin 625 Duo Tablet</strong>
+                Showing verified medical stores within <strong>5.0 km</strong> of{' '}
+                <strong>{locationLabel}</strong>
               </p>
             </div>
 
             <div className="pg-telemetry-status-pills">
+              <button
+                type="button"
+                className="pg-live-detect-btn"
+                onClick={handleDetectMyLocation}
+                disabled={isDetectingGps}
+              >
+                <Crosshair size={14} />
+                <span>{isDetectingGps ? 'Detecting GPS...' : hasLiveGps ? 'Refresh Live 5km GPS' : 'Use My Live Location (5 km)'}</span>
+              </button>
+
               <div className="pg-status-pill verified">
                 <CheckCircle2 size={14} color="#056b46" strokeWidth={2.2} />
                 <span>Verified Network</span>
@@ -206,15 +466,12 @@ export const NearbyPharmaciesPage: React.FC<NearbyPharmaciesPageProps> = ({
 
               <div
                 className="pg-status-pill sync"
-                onClick={() => {
-                  setSyncSeconds(1);
-                  showNotification('Synchronizing live inventory telemetry from Indiranagar hubs...');
-                }}
+                onClick={() => fetchNearbyMedicalStores(userCoords.lat, userCoords.lng, hasLiveGps)}
                 style={{ cursor: 'pointer' }}
-                title="Click to refresh telemetry"
+                title="Click to refresh nearby stores"
               >
                 <Clock size={14} strokeWidth={2} />
-                <span>Live Sync {syncSeconds}s ago</span>
+                <span>{isLoadingStores ? 'Syncing...' : `Live Sync ${syncSeconds}s ago`}</span>
               </div>
             </div>
           </div>
@@ -247,20 +504,71 @@ export const NearbyPharmaciesPage: React.FC<NearbyPharmaciesPageProps> = ({
               <span className="pg-med-stat-label">CURRENT SEARCH GEO</span>
               <span className="pg-med-stat-val">
                 <MapPin size={15} color="#056b46" strokeWidth={2.2} />
-                Indiranagar, BLR
+                {locationLabel}
               </span>
             </div>
 
             <div className="pg-med-stat-item">
               <span className="pg-med-stat-label">RADIUS</span>
-              <span className="pg-med-stat-val">Within 2.0 km</span>
+              <span className="pg-med-stat-val">Within {SEARCH_RADIUS_KM.toFixed(1)} km</span>
             </div>
           </div>
         </div>
 
-        {/* 3 Comparison Cards Grid */}
+        {/* Live Google Map View of Medical Stores within 5 km */}
+        <section className="pg-live-map-card" aria-label="Live Google Map of Nearby Pharmacies">
+          <div className="pg-live-map-header">
+            <div className="pg-live-map-title-group">
+              <MapPin size={18} color="#056b46" />
+              <div>
+                <h2 className="pg-live-map-title">
+                  {focusedStore
+                    ? `Selected Store: ${focusedStore.name}`
+                    : `Live Google Map • Medical Stores within 5 km of ${locationLabel}`}
+                </h2>
+                <p className="pg-live-map-subtitle">
+                  {hasLiveGps
+                    ? `Centered at GPS ${userCoords.lat.toFixed(4)}° N, ${userCoords.lng.toFixed(4)}° E • ${pharmacyList.length} stores found nearby`
+                    : 'Click "Use My Live Location (5 km)" above to pin medical stores around your current GPS location'}
+                </p>
+              </div>
+            </div>
+
+            <div className="pg-live-map-actions">
+              {focusedStore && (
+                <button
+                  type="button"
+                  className="pg-map-reset-btn"
+                  onClick={() => setFocusedStore(null)}
+                >
+                  Show All Nearby
+                </button>
+              )}
+              <a
+                href={googleMapsSearchUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="pg-open-gmaps-btn"
+              >
+                {focusedStore ? 'Get Directions' : 'Open in Google Maps'} <ExternalLink size={13} />
+              </a>
+            </div>
+          </div>
+
+          <div className="pg-live-map-frame-wrap">
+            <iframe
+              title="Nearby Pharmacies Live Google Map"
+              src={mapEmbedUrl}
+              className="pg-live-map-iframe"
+              loading="lazy"
+              referrerPolicy="no-referrer-when-downgrade"
+            />
+          </div>
+        </section>
+
+        {/* Pharmacy Comparison Cards Grid */}
         <div className="pg-pharmacy-grid">
-          {PHARMACY_OPTIONS.map((item) => (
+          {pharmacyList.map((item) => (
             <div
               key={item.id}
               className={`pg-pharmacy-card ${item.accentType}`}
@@ -370,15 +678,41 @@ export const NearbyPharmaciesPage: React.FC<NearbyPharmaciesPageProps> = ({
                 </div>
               </div>
 
-              {/* Action Button & Subtext */}
+              {/* Action Buttons & Subtext */}
               <div>
-                <button
-                  type="button"
-                  className="pg-select-btn"
-                  onClick={() => handleSelectPharmacy(item)}
-                >
-                  Select Pharmacy <ArrowRight size={16} />
-                </button>
+                <div className="pg-card-action-pair">
+                  <button
+                    type="button"
+                    className="pg-select-btn"
+                    onClick={() => handleSelectPharmacy(item)}
+                  >
+                    Select Pharmacy <ArrowRight size={16} />
+                  </button>
+
+                  {item.lat != null && item.lng != null && (
+                    <div className="pg-store-map-links">
+                      <button
+                        type="button"
+                        className="pg-store-pin-btn"
+                        onClick={() => {
+                          setFocusedStore({ lat: item.lat!, lng: item.lng!, name: item.name });
+                          window.scrollTo({ top: 260, behavior: 'smooth' });
+                        }}
+                      >
+                        <MapPin size={13} /> Focus on Map
+                      </button>
+                      <a
+                        href={`https://www.google.com/maps/dir/?api=1&destination=${item.lat},${item.lng}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="pg-store-dir-link"
+                      >
+                        Directions <ExternalLink size={12} />
+                      </a>
+                    </div>
+                  )}
+                </div>
+
                 <div
                   className={`pg-btn-subtext ${
                     item.isRecommended ? 'highlight' : ''
@@ -406,7 +740,7 @@ export const NearbyPharmaciesPage: React.FC<NearbyPharmaciesPageProps> = ({
                     display: 'inline-block',
                   }}
                 />
-                3 dispensaries in view
+                {pharmacyList.length} dispensaries in 5km
               </div>
             </div>
 

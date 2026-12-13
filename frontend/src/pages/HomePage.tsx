@@ -7,7 +7,7 @@ import { PopularCategories } from '../components/PopularCategories';
 import { AvailableNearYou } from '../components/AvailableNearYou';
 import { FastTrackBanner } from '../components/FastTrackBanner';
 import { Footer } from '../components/Footer';
-import type { Medicine } from '../types/medicine';
+import { addToCart, getCartCount } from '../utils/cartStore';
 import '../styles/home.css';
 
 interface HomePageProps {
@@ -28,7 +28,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   const [currentTab, setCurrentTab] = useState<string>('home');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
-  const [cartCount, setCartCount] = useState<number>(3);
+  const [cartCount, setCartCount] = useState<number>(() => getCartCount());
   const [notification, setNotification] = useState<string | null>(null);
 
   const showNotification = (msg: string) => {
@@ -61,10 +61,14 @@ export const HomePage: React.FC<HomePageProps> = ({
 
   const handleActionClick = (actionId: string) => {
     if (actionId === 'search') {
-      const input = document.getElementById('heroSearchInput');
-      if (input) {
-        input.focus();
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (onNavigateToSearch) {
+        onNavigateToSearch('Paracetamol');
+      } else {
+        const input = document.getElementById('heroSearchInput');
+        if (input) {
+          input.focus();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
       }
     } else if (actionId === 'prescription') {
       if (onNavigateToPrescription) {
@@ -76,14 +80,25 @@ export const HomePage: React.FC<HomePageProps> = ({
       if (onNavigateToPharmacies) {
         onNavigateToPharmacies();
       } else {
-        showNotification('Connecting to Apollo Pharmacy Indiranagar, MedPlus, and regional network hubs...');
+        showNotification('Connecting to nearby pharmacies within 5 km of your live location...');
       }
     }
   };
 
-  const handleReserve = (medicine: Medicine) => {
-    setCartCount((c) => c + 1);
-    showNotification(`Added 1 pack of ${medicine.name} to your reserve hold cart.`);
+  const handleReserve = (medicine: any) => {
+    const parsedPrice = parseFloat(String(medicine?.price ?? '').replace(/[^0-9.]/g, '')) || 45;
+    addToCart({
+      id: medicine.id,
+      name: medicine.name,
+      brandTag: (medicine.prescriptionRequired || medicine.rx) ? 'Rx Verified' : 'OTC Verified',
+      details: `${medicine.subtitle || medicine.activeIngredient || medicine.category || 'Standard Pack'}`,
+      batch: `Exp Verified • 5 km Hub`,
+      price: parsedPrice,
+      pharmacyName: medicine.closestPharmacy || 'Nearby Pharmacy',
+      distanceText: medicine.distance || 'within 5 km',
+    });
+    setCartCount(getCartCount());
+    showNotification(`Added 1 pack of ${medicine.name} to your cart.`);
   };
 
   return (
@@ -161,13 +176,17 @@ export const HomePage: React.FC<HomePageProps> = ({
         <TrustMetricsBanner />
 
         {/* Therapeutic Categories Grid (6 Cards) */}
-        <PopularCategories onSelectCategory={handleCategorySelect} />
+        <PopularCategories
+          onSelectCategory={handleCategorySelect}
+          selectedCategory={selectedCategory}
+        />
 
         {/* Live Medicines Available Near You (Cards + Real Backend Integration) */}
         <div id="availableNearYouSection">
           <AvailableNearYou
             searchQuery={searchQuery}
             categoryFilter={selectedCategory}
+            onClearCategory={() => setSelectedCategory(null)}
             onReserveMedicine={handleReserve}
           />
         </div>

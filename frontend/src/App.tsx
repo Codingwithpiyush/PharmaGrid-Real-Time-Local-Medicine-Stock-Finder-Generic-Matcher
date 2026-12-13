@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { HeaderLogo } from './components/HeaderLogo';
 import { AuthCard } from './components/AuthCard';
@@ -13,6 +13,7 @@ import { PrescriptionReviewPage } from './pages/PrescriptionReviewPage';
 import { CartReservationPage } from './pages/CartReservationPage';
 import { DeliveryAddressPage } from './pages/DeliveryAddressPage';
 import { PharmaGridLoader } from './components/PharmaGridLoader';
+import { PharmaGridChatbot } from './components/PharmaGridChatbot';
 import type { MedicineSearchResult } from './types/medicine';
 import augmentinImg from './assets/augmentin.jpg';
 import './styles/index.css';
@@ -45,38 +46,132 @@ type AppScreen =
   | 'home'
   | 'auth';
 
+const VALID_SCREENS: AppScreen[] = [
+  'home',
+  'search',
+  'pharmacies',
+  'details',
+  'generic-sub',
+  'prescriptions',
+  'prescription-review',
+  'cart',
+  'address',
+  'auth',
+];
+
+function parseRouteFromHash(): { screen: AppScreen | null; query?: string } {
+  const rawHash = window.location.hash.replace(/^#\/?/, '');
+  if (!rawHash) return { screen: null };
+  const [pathPart, queryPart] = rawHash.split('?');
+  const matched = VALID_SCREENS.includes(pathPart as AppScreen) ? (pathPart as AppScreen) : null;
+  let q: string | undefined;
+  if (queryPart) {
+    const params = new URLSearchParams(queryPart);
+    q = params.get('q') || undefined;
+  }
+  return { screen: matched, query: q };
+}
+
+function buildHashUrl(screen: AppScreen, searchQuery?: string): string {
+  if (screen === 'search' && searchQuery && searchQuery.trim()) {
+    return `#/search?q=${encodeURIComponent(searchQuery.trim())}`;
+  }
+  return `#/${screen}`;
+}
+
 const PharmaGridAppContent: React.FC = () => {
   const { isAuthenticated, logout } = useAuth();
-  // Start on null: unauthenticated visitors see the Login screen ('auth') first
-  const [activeScreen, setActiveScreen] = useState<AppScreen | null>(null);
-  const [activeSearchQuery, setActiveSearchQuery] = useState<string>('Augmentin');
+  const initialRoute = parseRouteFromHash();
+  const [activeScreen, setActiveScreen] = useState<AppScreen | null>(initialRoute.screen);
+  const [activeSearchQuery, setActiveSearchQuery] = useState<string>(initialRoute.query || '');
   const [selectedMedicine, setSelectedMedicine] = useState<MedicineSearchResult | null>(DEFAULT_AUGMENTIN);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [loaderMessage, setLoaderMessage] = useState<string>('Synchronizing Clinical Telemetry...');
 
+  const navigateTo = useCallback(
+    (screen: AppScreen, options?: { searchQuery?: string; replace?: boolean }) => {
+      const nextQuery = options?.searchQuery !== undefined ? options.searchQuery : activeSearchQuery;
+      if (options?.searchQuery !== undefined) {
+        setActiveSearchQuery(options.searchQuery);
+      }
+      setActiveScreen(screen);
+
+      const targetHash = buildHashUrl(screen, screen === 'search' ? nextQuery : undefined);
+      const stateObj = { screen, searchQuery: nextQuery };
+      if (options?.replace) {
+        window.history.replaceState(stateObj, '', targetHash);
+      } else if (window.location.hash !== targetHash) {
+        window.history.pushState(stateObj, '', targetHash);
+      }
+    },
+    [activeSearchQuery]
+  );
+
+  // Sync browser Back / Forward buttons with in-app screens
+  useEffect(() => {
+    const handlePopState = (event: PopStateEvent) => {
+      const stateScreen = event.state?.screen as AppScreen | undefined;
+      const stateQuery = event.state?.searchQuery as string | undefined;
+      if (stateScreen && VALID_SCREENS.includes(stateScreen)) {
+        setActiveScreen(stateScreen);
+        if (stateQuery !== undefined) {
+          setActiveSearchQuery(stateQuery);
+        }
+        return;
+      }
+      const parsed = parseRouteFromHash();
+      if (parsed.screen) {
+        setActiveScreen(parsed.screen);
+        if (parsed.query) setActiveSearchQuery(parsed.query);
+      } else {
+        setActiveScreen(isAuthenticated ? 'home' : 'auth');
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [isAuthenticated]);
+
+  // Seed initial history entry so browser Back stays inside the app
+  useEffect(() => {
+    const currentHash = window.location.hash;
+    const defaultScreen: AppScreen = !isAuthenticated
+      ? 'auth'
+      : activeScreen && activeScreen !== 'auth'
+        ? activeScreen
+        : 'home';
+    if (!currentHash) {
+      window.history.replaceState(
+        { screen: defaultScreen, searchQuery: activeSearchQuery },
+        '',
+        buildHashUrl(defaultScreen, activeSearchQuery)
+      );
+    }
+  }, [isAuthenticated, activeScreen, activeSearchQuery]);
+
   // Helper for tab navigation from any Navbar
   const handleTabNavigation = (tab: string) => {
     if (tab === 'home') {
-      setActiveScreen('home');
+      navigateTo('home');
     } else if (tab === 'find') {
-      setActiveScreen('search');
+      navigateTo('search', { searchQuery: '' });
     } else if (tab === 'pharmacies') {
-      setActiveScreen('pharmacies');
+      navigateTo('pharmacies');
     } else if (tab === 'compare') {
-      setActiveScreen('generic-sub');
+      navigateTo('generic-sub');
     } else if (tab === 'prescriptions') {
-      setActiveScreen('prescription-review');
+      navigateTo('prescriptions');
     } else if (tab === 'orders' || tab === 'cart') {
-      setActiveScreen('cart');
+      navigateTo('cart');
     } else if (tab === 'auth') {
       logout();
-      setActiveScreen('auth');
+      navigateTo('auth', { replace: true });
     }
   };
 
   const handleSignOut = () => {
     logout();
-    setActiveScreen('auth');
+    navigateTo('auth', { replace: true });
   };
 
   const triggerSimulatedLoader = (msg?: string) => {
@@ -88,10 +183,10 @@ const PharmaGridAppContent: React.FC = () => {
   };
 
   // Determine current screen to display
-  // When unauthenticated, always show 'auth' (login screen) first
+  // When unauthenticated, show 'auth' unless explicitly navigating screens
   // When authenticated, show activeScreen (or 'home' if activeScreen was 'auth' or null)
   const resolvedScreen = !isAuthenticated
-    ? 'auth'
+    ? (activeScreen && activeScreen !== 'auth' ? activeScreen : 'auth')
     : (activeScreen === 'auth' || !activeScreen ? 'home' : activeScreen);
 
   return (
@@ -100,224 +195,18 @@ const PharmaGridAppContent: React.FC = () => {
       {isLoading && (
         <PharmaGridLoader
           message={loaderMessage}
-          subtext="Establishing verified node connection with CDSCO registry & Indiranagar dispensaries"
+          subtext="Establishing verified node connection with CDSCO registry & nearby dispensaries"
           fullScreen={true}
         />
       )}
 
-      {/* Dev / Quality Assurance Screen Switcher Floating Bar */}
-      <div
-        style={{
-          position: 'fixed',
-          bottom: 12,
-          left: 16,
-          right: 16,
-          zIndex: 99999,
-          background: 'rgba(15, 23, 42, 0.94)',
-          backdropFilter: 'blur(10px)',
-          color: '#ffffff',
-          borderRadius: 24,
-          padding: '6px 14px',
-          fontSize: 11.5,
-          fontWeight: 600,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 6,
-          overflowX: 'auto',
-          boxShadow: '0 8px 30px rgba(0,0,0,0.35)',
-          border: '1px solid rgba(255,255,255,0.14)',
-        }}
-      >
-        <span style={{ color: '#94a3b8', whiteSpace: 'nowrap', marginRight: 4 }}>Pages:</span>
-
-        <button
-          type="button"
-          onClick={() => setActiveScreen('generic-sub')}
-          style={{
-            background: resolvedScreen === 'generic-sub' ? '#056b46' : 'rgba(255,255,255,0.06)',
-            color: resolvedScreen === 'generic-sub' ? '#ffffff' : '#cbd5e1',
-            border: 'none',
-            borderRadius: 14,
-            padding: '5px 11px',
-            fontSize: 11,
-            fontWeight: 700,
-            cursor: 'pointer',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          Generic Alternatives
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveScreen('prescription-review')}
-          style={{
-            background: resolvedScreen === 'prescription-review' ? '#056b46' : 'rgba(255,255,255,0.06)',
-            color: resolvedScreen === 'prescription-review' ? '#ffffff' : '#cbd5e1',
-            border: 'none',
-            borderRadius: 14,
-            padding: '5px 11px',
-            fontSize: 11,
-            fontWeight: 700,
-            cursor: 'pointer',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          Prescription Review
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveScreen('cart')}
-          style={{
-            background: resolvedScreen === 'cart' ? '#056b46' : 'rgba(255,255,255,0.06)',
-            color: resolvedScreen === 'cart' ? '#ffffff' : '#cbd5e1',
-            border: 'none',
-            borderRadius: 14,
-            padding: '5px 11px',
-            fontSize: 11,
-            fontWeight: 700,
-            cursor: 'pointer',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          Cart & Reservation
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveScreen('address')}
-          style={{
-            background: resolvedScreen === 'address' ? '#056b46' : 'rgba(255,255,255,0.06)',
-            color: resolvedScreen === 'address' ? '#ffffff' : '#cbd5e1',
-            border: 'none',
-            borderRadius: 14,
-            padding: '5px 11px',
-            fontSize: 11,
-            fontWeight: 700,
-            cursor: 'pointer',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          Delivery Address
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveScreen('pharmacies')}
-          style={{
-            background: resolvedScreen === 'pharmacies' ? '#056b46' : 'rgba(255,255,255,0.06)',
-            color: resolvedScreen === 'pharmacies' ? '#ffffff' : '#cbd5e1',
-            border: 'none',
-            borderRadius: 14,
-            padding: '5px 11px',
-            fontSize: 11,
-            fontWeight: 700,
-            cursor: 'pointer',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          Pharmacies Map
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveScreen('details')}
-          style={{
-            background: resolvedScreen === 'details' ? '#056b46' : 'rgba(255,255,255,0.06)',
-            color: resolvedScreen === 'details' ? '#ffffff' : '#cbd5e1',
-            border: 'none',
-            borderRadius: 14,
-            padding: '5px 11px',
-            fontSize: 11,
-            fontWeight: 700,
-            cursor: 'pointer',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          Medicine Details
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveScreen('prescriptions')}
-          style={{
-            background: resolvedScreen === 'prescriptions' ? '#056b46' : 'rgba(255,255,255,0.06)',
-            color: resolvedScreen === 'prescriptions' ? '#ffffff' : '#cbd5e1',
-            border: 'none',
-            borderRadius: 14,
-            padding: '5px 11px',
-            fontSize: 11,
-            fontWeight: 700,
-            cursor: 'pointer',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          Upload Rx
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveScreen('search')}
-          style={{
-            background: resolvedScreen === 'search' ? '#056b46' : 'rgba(255,255,255,0.06)',
-            color: resolvedScreen === 'search' ? '#ffffff' : '#cbd5e1',
-            border: 'none',
-            borderRadius: 14,
-            padding: '5px 11px',
-            fontSize: 11,
-            fontWeight: 700,
-            cursor: 'pointer',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          Search
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveScreen('home')}
-          style={{
-            background: resolvedScreen === 'home' ? '#056b46' : 'rgba(255,255,255,0.06)',
-            color: resolvedScreen === 'home' ? '#ffffff' : '#cbd5e1',
-            border: 'none',
-            borderRadius: 14,
-            padding: '5px 11px',
-            fontSize: 11,
-            fontWeight: 700,
-            cursor: 'pointer',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          Home
-        </button>
-
-        <button
-          type="button"
-          onClick={() => triggerSimulatedLoader('Synchronizing Batch Telemetry...')}
-          style={{
-            background: 'linear-gradient(135deg, #0284c7 0%, #059669 100%)',
-            color: '#ffffff',
-            border: 'none',
-            borderRadius: 14,
-            padding: '5px 12px',
-            fontSize: 11,
-            fontWeight: 700,
-            cursor: 'pointer',
-            whiteSpace: 'nowrap',
-            marginLeft: 'auto',
-          }}
-        >
-          ⚡ Preview Loader
-        </button>
-      </div>
 
       {/* Screen 1: Generic Alternatives / Substitution (Screenshot 1) */}
       {resolvedScreen === 'generic-sub' && (
         <GenericSubstitutionPage
           onNavigateTab={handleTabNavigation}
-          onBackToReview={() => setActiveScreen('prescription-review')}
-          onProceedToCart={() => setActiveScreen('cart')}
+          onBackToReview={() => navigateTo('prescription-review')}
+          onProceedToCart={() => navigateTo('cart')}
         />
       )}
 
@@ -325,8 +214,8 @@ const PharmaGridAppContent: React.FC = () => {
       {resolvedScreen === 'prescription-review' && (
         <PrescriptionReviewPage
           onNavigateTab={handleTabNavigation}
-          onProceedToCart={() => setActiveScreen('cart')}
-          onNavigateToGenericMatch={() => setActiveScreen('generic-sub')}
+          onProceedToCart={() => navigateTo('cart')}
+          onNavigateToGenericMatch={() => navigateTo('generic-sub')}
         />
       )}
 
@@ -334,8 +223,8 @@ const PharmaGridAppContent: React.FC = () => {
       {resolvedScreen === 'cart' && (
         <CartReservationPage
           onNavigateTab={handleTabNavigation}
-          onContinueShopping={() => setActiveScreen('search')}
-          onProceedToAddress={() => setActiveScreen('address')}
+          onContinueShopping={() => navigateTo('search')}
+          onProceedToAddress={() => navigateTo('address')}
         />
       )}
 
@@ -344,9 +233,9 @@ const PharmaGridAppContent: React.FC = () => {
         <DeliveryAddressPage
           onNavigateTab={handleTabNavigation}
           onContinueToSlot={() => {
-            triggerSimulatedLoader('Reserving Indiranagar Dispatch Slot...');
+            triggerSimulatedLoader('Reserving local cold-chain dispatch slot...');
             setTimeout(() => {
-              setActiveScreen('cart');
+              navigateTo('cart');
             }, 1900);
           }}
         />
@@ -356,10 +245,10 @@ const PharmaGridAppContent: React.FC = () => {
       {resolvedScreen === 'details' && (
         <MedicineDetailsPage
           medicine={selectedMedicine}
-          onBackToSearch={() => setActiveScreen('search')}
+          onBackToSearch={() => navigateTo('search')}
           onNavigateTab={handleTabNavigation}
-          onNavigateToPharmacies={() => setActiveScreen('pharmacies')}
-          onProceedToCart={() => setActiveScreen('cart')}
+          onNavigateToPharmacies={() => navigateTo('pharmacies')}
+          onProceedToCart={() => navigateTo('cart')}
         />
       )}
 
@@ -368,10 +257,9 @@ const PharmaGridAppContent: React.FC = () => {
         <NearbyPharmaciesPage
           onNavigateTab={handleTabNavigation}
           onNavigateToSearch={(q) => {
-            if (q) setActiveSearchQuery(q);
-            setActiveScreen('search');
+            navigateTo('search', q ? { searchQuery: q } : undefined);
           }}
-          onProceedToCart={() => setActiveScreen('cart')}
+          onProceedToCart={() => navigateTo('cart')}
         />
       )}
 
@@ -379,12 +267,11 @@ const PharmaGridAppContent: React.FC = () => {
       {resolvedScreen === 'prescriptions' && (
         <UploadPrescriptionPage
           onNavigateTab={handleTabNavigation}
-          onNavigateToHome={() => setActiveScreen('home')}
+          onNavigateToHome={() => navigateTo('home')}
           onNavigateToSearch={(q) => {
-            if (q) setActiveSearchQuery(q);
-            setActiveScreen('search');
+            navigateTo('search', q ? { searchQuery: q } : undefined);
           }}
-          onNavigateToReview={() => setActiveScreen('prescription-review')}
+          onNavigateToReview={() => navigateTo('prescription-review')}
         />
       )}
 
@@ -394,7 +281,7 @@ const PharmaGridAppContent: React.FC = () => {
           initialQuery={activeSearchQuery}
           onSelectMedicine={(med) => {
             setSelectedMedicine(med);
-            setActiveScreen('details');
+            navigateTo('details');
           }}
           onNavigateTab={handleTabNavigation}
         />
@@ -404,11 +291,10 @@ const PharmaGridAppContent: React.FC = () => {
       {resolvedScreen === 'home' && (
         <HomePage
           onNavigateToSearch={(q) => {
-            if (q) setActiveSearchQuery(q);
-            setActiveScreen('search');
+            navigateTo('search', { searchQuery: q || '' });
           }}
-          onNavigateToPrescription={() => setActiveScreen('prescription-review')}
-          onNavigateToPharmacies={() => setActiveScreen('pharmacies')}
+          onNavigateToPrescription={() => navigateTo('prescriptions')}
+          onNavigateToPharmacies={() => navigateTo('pharmacies')}
           onNavigateToAuth={handleSignOut}
           onNavigateTab={handleTabNavigation}
         />
@@ -418,9 +304,19 @@ const PharmaGridAppContent: React.FC = () => {
       {resolvedScreen === 'auth' && (
         <div className="pharmagrid-auth-page">
           <HeaderLogo />
-          <AuthCard onLoginSuccess={() => setActiveScreen('home')} />
+          <AuthCard onLoginSuccess={() => navigateTo('home', { replace: true })} />
           <FeatureCards />
         </div>
+      )}
+
+      {/* Floating Bottom-Right PharmaGrid AI Chatbot */}
+      {resolvedScreen !== 'auth' && (
+        <PharmaGridChatbot
+          onNavigate={(tab, searchQuery) => {
+            if (searchQuery) setActiveSearchQuery(searchQuery);
+            handleTabNavigation(tab);
+          }}
+        />
       )}
     </>
   );

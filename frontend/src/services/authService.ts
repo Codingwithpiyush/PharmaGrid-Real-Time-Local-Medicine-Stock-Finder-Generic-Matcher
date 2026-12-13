@@ -17,6 +17,21 @@ export const authService = {
     });
   },
 
+  // Email OTP Workflow
+  async sendEmailOtp(email: string): Promise<OtpSendResponse> {
+    return apiClient<OtpSendResponse>('/api/auth/otp/email/send', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+  },
+
+  async verifyEmailOtp(email: string, otp: string, fullName?: string): Promise<OtpVerifyResponse> {
+    return apiClient<OtpVerifyResponse>('/api/auth/otp/email/verify', {
+      method: 'POST',
+      body: JSON.stringify({ email, otp, fullName }),
+    });
+  },
+
   // Email / Password Registration & Login
   async signup(data: SignupData): Promise<AuthResponse> {
     return apiClient<AuthResponse>('/api/auth/signup', {
@@ -32,6 +47,13 @@ export const authService = {
     });
   },
 
+  async loginWithGoogle(accessToken: string): Promise<AuthResponse> {
+    return apiClient<AuthResponse>('/api/auth/google', {
+      method: 'POST',
+      body: JSON.stringify({ accessToken }),
+    });
+  },
+
   // Authenticated profile verification
   async getCurrentUser(): Promise<User> {
     return apiClient<User>('/api/auth/me', {
@@ -40,10 +62,10 @@ export const authService = {
   },
 
   saveAuth(token: string, user: User) {
+    localStorage.setItem('pharmagrid_token', token);
+    localStorage.setItem('pharmagrid_user', JSON.stringify(user));
     sessionStorage.setItem('pharmagrid_token', token);
     sessionStorage.setItem('pharmagrid_user', JSON.stringify(user));
-    localStorage.removeItem('pharmagrid_token');
-    localStorage.removeItem('pharmagrid_user');
   },
 
   clearAuth() {
@@ -54,14 +76,16 @@ export const authService = {
   },
 
   getStoredToken(): string | null {
-    // Purge any stale legacy localStorage token so opening the website shows the login screen first
-    localStorage.removeItem('pharmagrid_token');
-    return sessionStorage.getItem('pharmagrid_token');
+    return (
+      localStorage.getItem('pharmagrid_token') ||
+      sessionStorage.getItem('pharmagrid_token')
+    );
   },
 
   getStoredUser(): User | null {
-    localStorage.removeItem('pharmagrid_user');
-    const raw = sessionStorage.getItem('pharmagrid_user');
+    const raw =
+      localStorage.getItem('pharmagrid_user') ||
+      sessionStorage.getItem('pharmagrid_user');
     if (!raw) return null;
     try {
       return JSON.parse(raw);

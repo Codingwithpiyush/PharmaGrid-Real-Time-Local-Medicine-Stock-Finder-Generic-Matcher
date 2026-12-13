@@ -113,4 +113,13 @@ public class MedicineService {
     public Medicine addMedicine(Medicine medicine) {
         return medicineRepository.save(medicine);
     }
+
+    public java.util.Map<String, Long> getCategoryCounts() {
+        java.util.Map<String, Long> counts = new java.util.LinkedHashMap<>();
+        for (Medicine m : medicineRepository.findAll()) {
+            String cat = (m.getCategory() == null || m.getCategory().isBlank()) ? "Other" : m.getCategory().trim();
+            counts.merge(cat, 1L, Long::sum);
+        }
+        return counts;
+    }
 }

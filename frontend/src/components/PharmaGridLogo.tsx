@@ -21,7 +21,7 @@ export const PharmaGridLogo: React.FC<PharmaGridLogoProps> = ({
       style={{
         display: 'inline-flex',
         alignItems: 'center',
-        gap: 8,
+        gap: 6,
         cursor: onClick ? 'pointer' : 'default',
         userSelect: 'none',
       }}
@@ -33,9 +33,8 @@ export const PharmaGridLogo: React.FC<PharmaGridLogoProps> = ({
         style={{
           height: size,
           width: 'auto',
-          maxWidth: Math.round(size * 1.85),
+          maxWidth: Math.round(size * 1.25),
           objectFit: 'contain',
-          mixBlendMode: 'multiply',
           flexShrink: 0,
           display: 'block',
           transition: 'transform 0.2s cubic-bezier(0.16, 1, 0.3, 1)',

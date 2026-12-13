@@ -1,6 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Search, ArrowRight, Loader2, Pill } from 'lucide-react';
 import { medicineService } from '../services/medicineService';
+import { VoiceSearchButton } from './VoiceSearchButton';
+import { getStoredLiveLocation } from '../utils/liveLocation';
+import { FULL_FALLBACK_CATALOG } from '../data/fallbackCatalog';
 import type { Medicine } from '../types/medicine';
 
 interface HomeHeroProps {
@@ -11,8 +14,21 @@ interface HomeHeroProps {
 export const HomeHero: React.FC<HomeHeroProps> = ({ onSearchResults, onSelectMedicine }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearching, setIsSearching] = useState(false);
+  const [isListeningVoice, setIsListeningVoice] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
   const [suggestions, setSuggestions] = useState<Medicine[]>([]);
   const [showDropdown, setShowDropdown] = useState(false);
+  const [locationLabel, setLocationLabel] = useState<string>(() => getStoredLiveLocation().label);
+
+  useEffect(() => {
+    const handleLocationEvent = (e: any) => {
+      if (e.detail?.label) {
+        setLocationLabel(e.detail.label);
+      }
+    };
+    window.addEventListener('pg_live_location_updated', handleLocationEvent);
+    return () => window.removeEventListener('pg_live_location_updated', handleLocationEvent);
+  }, []);
 
   const frequentlyVerified = ['Augmentin', 'Dolo 650', 'Telma 40', 'Montair LC'];
 
@@ -36,23 +52,35 @@ export const HomeHero: React.FC<HomeHeroProps> = ({ onSearchResults, onSelectMed
     }
   };
 
-  // Live suggestions
-  const handleInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = e.target.value;
-    setSearchQuery(val);
+  // Live suggestions across backend + verified catalog
+  const updateSuggestionsForText = async (val: string) => {
+    const trimmed = val.trim().toLowerCase();
 
-    if (val.trim().length >= 2) {
+    if (trimmed.length >= 1) {
+      const localMatches = FULL_FALLBACK_CATALOG.filter((item) => {
+        const space = `${item.name} ${item.brandName || ''} ${item.activeIngredient} ${item.category || ''}`.toLowerCase();
+        return trimmed.split(/\s+/).every((tok) => space.includes(tok));
+      }).slice(0, 6);
+
       try {
         const matches = await medicineService.searchByName(val.trim());
-        setSuggestions(matches.slice(0, 5));
-        setShowDropdown(true);
+        const combined = matches && matches.length > 0 ? matches.slice(0, 6) : localMatches;
+        setSuggestions(combined);
+        setShowDropdown(combined.length > 0);
       } catch {
-        setSuggestions([]);
+        setSuggestions(localMatches);
+        setShowDropdown(localMatches.length > 0);
       }
     } else {
       setSuggestions([]);
       setShowDropdown(false);
     }
+  };
+
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const val = e.target.value;
+    setSearchQuery(val);
+    updateSuggestionsForText(val);
   };
 
   const handleTagClick = (tag: string) => {
@@ -65,7 +93,7 @@ export const HomeHero: React.FC<HomeHeroProps> = ({ onSearchResults, onSelectMed
       {/* Real-Time Sync Status Badge */}
       <div className="pg-sync-badge">
         <span className="pg-sync-dot" />
-        <span>REAL-TIME SYNC ACTIVE • Indiranagar & 4km radius</span>
+        <span>REAL-TIME SYNC ACTIVE • {locationLabel} & 5km radius</span>
       </div>
 
       {/* Main Title & Subtitle */}
@@ -87,10 +115,21 @@ export const HomeHero: React.FC<HomeHeroProps> = ({ onSearchResults, onSelectMed
           <input
             type="text"
             className="pg-search-input"
-            placeholder="Search medicine or brand..."
+            placeholder={isListeningVoice ? 'Listening... Speak medicine name' : 'Search medicine or brand...'}
             value={searchQuery}
             onChange={handleInputChange}
             onFocus={() => suggestions.length > 0 && setShowDropdown(true)}
+          />
+          <VoiceSearchButton
+            onInterimTranscript={(partial) => {
+              setSearchQuery(partial);
+            }}
+            onTranscript={(spoken) => {
+              setSearchQuery(spoken);
+              updateSuggestionsForText(spoken);
+            }}
+            onListeningChange={setIsListeningVoice}
+            onError={setVoiceError}
           />
           <button type="submit" className="pg-search-btn" disabled={isSearching}>
             {isSearching ? (
@@ -102,6 +141,14 @@ export const HomeHero: React.FC<HomeHeroProps> = ({ onSearchResults, onSelectMed
             )}
           </button>
         </form>
+
+        {/* Voice feedback / status */}
+        {isListeningVoice && (
+          <p className="pg-voice-status listening">
+            Listening... Say a medicine name like "Dolo 650" or "Augmentin"
+          </p>
+        )}
+        {voiceError && <p className="pg-voice-status error">{voiceError}</p>}
 
         {/* Live Suggestions Dropdown */}
         {showDropdown && suggestions.length > 0 && (

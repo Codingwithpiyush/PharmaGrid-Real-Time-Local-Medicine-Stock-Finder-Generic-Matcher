@@ -22,7 +22,9 @@ export async function apiClient<T>(endpoint: string, options: RequestOptions = {
     }
   }
 
-  const token = localStorage.getItem('pharmagrid_token');
+  const token =
+    localStorage.getItem('pharmagrid_token') ||
+    sessionStorage.getItem('pharmagrid_token');
 
   const headers: HeadersInit = {
     'Content-Type': 'application/json',

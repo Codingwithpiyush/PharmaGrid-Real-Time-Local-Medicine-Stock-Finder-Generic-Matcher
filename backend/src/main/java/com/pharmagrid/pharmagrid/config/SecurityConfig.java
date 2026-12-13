@@ -46,6 +46,7 @@ public class SecurityConfig {
                     .requestMatchers(
                             "/api/auth/**",
                             "/api/prescriptions/**",
+                            "/api/chat/**",
                             "/error"
                     ).permitAll()
                     .requestMatchers(

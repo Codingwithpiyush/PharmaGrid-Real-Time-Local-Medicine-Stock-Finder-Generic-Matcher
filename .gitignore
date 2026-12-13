@@ -17,6 +17,8 @@ backend/build/
 # Environment variables
 .env.local
 .env.*.local
+application-local.properties
+backend/src/main/resources/application-local.properties
 
 # IDE and Editor directories
 .idea/

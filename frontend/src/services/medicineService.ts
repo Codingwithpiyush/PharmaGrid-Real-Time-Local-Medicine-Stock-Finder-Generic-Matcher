@@ -64,4 +64,11 @@ export const medicineService = {
       method: 'GET',
     });
   },
+
+  // Live product counts per therapeutic category
+  async getCategoryCounts(): Promise<Record<string, number>> {
+    return apiClient<Record<string, number>>('/api/medicines/category-counts', {
+      method: 'GET',
+    });
+  },
 };

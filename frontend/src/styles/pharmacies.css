@@ -607,3 +607,183 @@
     height: 100px;
   }
 }
+
+@media (max-width: 640px) {
+  .pg-pharmacies-main {
+    padding: 20px 14px 48px;
+  }
+  .pg-pharmacy-card {
+    padding: 18px 16px;
+  }
+  .pg-live-map-header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .pg-live-map-frame-wrap {
+    height: 240px;
+  }
+}
+
+/* Live GPS Detect & Google Map Section */
+.pg-live-detect-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #056b46;
+  color: #ffffff;
+  border: none;
+  border-radius: 9999px;
+  padding: 7px 14px;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.pg-live-detect-btn:hover:not(:disabled) {
+  background: #045235;
+}
+
+.pg-live-detect-btn:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
+
+.pg-live-map-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 18px;
+  overflow: hidden;
+  margin-bottom: 24px;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
+}
+
+.pg-live-map-header {
+  padding: 16px 20px;
+  border-bottom: 1px solid #f1f5f9;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.pg-live-map-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pg-live-map-title {
+  font-size: 15.5px;
+  font-weight: 800;
+  color: #0e1e38;
+  margin: 0;
+}
+
+.pg-live-map-subtitle {
+  font-size: 12px;
+  color: #64748b;
+  margin: 2px 0 0;
+}
+
+.pg-live-map-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pg-map-reset-btn {
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 7px 12px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pg-open-gmaps-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #ecfdf5;
+  color: #056b46;
+  border: 1px solid #a7f3d0;
+  border-radius: 8px;
+  padding: 7px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.pg-open-gmaps-btn:hover {
+  background: #d1fae5;
+}
+
+.pg-live-map-frame-wrap {
+  width: 100%;
+  height: 310px;
+  background: #f1f5f9;
+}
+
+.pg-live-map-iframe {
+  width: 100%;
+  height: 100%;
+  border: none;
+  display: block;
+}
+
+.pg-card-action-pair {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pg-store-map-links {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pg-store-pin-btn {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  color: #0e1e38;
+  border-radius: 8px;
+  padding: 7px 10px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pg-store-pin-btn:hover {
+  border-color: #056b46;
+  color: #056b46;
+  background: #f0fdf4;
+}
+
+.pg-store-dir-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #056b46;
+  text-decoration: none;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #ecfdf5;
+  border: 1px solid #bbf7d0;
+}

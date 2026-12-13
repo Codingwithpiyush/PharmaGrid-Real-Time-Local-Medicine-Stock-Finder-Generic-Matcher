@@ -12,10 +12,20 @@ import {
   Navigation,
   Phone,
   Building,
-  Award
+  Award,
+  AlertCircle,
+  ExternalLink,
+  Menu
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { PharmaGridLogo } from './PharmaGridLogo';
+import {
+  getStoredLiveLocation,
+  saveAndBroadcastLocation,
+  detectPreciseGps,
+  detectIpLocationFallback,
+} from '../utils/liveLocation';
+import { getCartCount } from '../utils/cartStore';
 
 interface NavbarProps {
   currentTab: string;
@@ -30,26 +40,36 @@ export const Navbar: React.FC<NavbarProps> = ({
   onTabChange,
   onLocationClick,
   onSignOut,
-  cartCount = 3,
+  cartCount,
 }) => {
   const { user, logout } = useAuth();
+  const [liveCartCount, setLiveCartCount] = useState<number>(() =>
+    typeof cartCount === 'number' ? cartCount : getCartCount()
+  );
+
+  useEffect(() => {
+    const syncCart = () => setLiveCartCount(getCartCount());
+    setLiveCartCount(typeof cartCount === 'number' && cartCount !== 3 ? cartCount : getCartCount());
+    window.addEventListener('pg_cart_updated', syncCart);
+    return () => window.removeEventListener('pg_cart_updated', syncCart);
+  }, [cartCount]);
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [locationModalOpen, setLocationModalOpen] = useState(false);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   // Live Location States
-  const [isLiveGpsOn, setIsLiveGpsOn] = useState<boolean>(() => {
-    return localStorage.getItem('pg_live_gps') === 'true';
-  });
-  const [locationLabel, setLocationLabel] = useState<string>(() => {
-    return localStorage.getItem('pg_live_label') || 'Indiranagar, BLR';
-  });
+  const initialLoc = getStoredLiveLocation();
+  const [liveCoords, setLiveCoords] = useState<{ lat: number; lng: number } | null>(
+    initialLoc.lat != null && initialLoc.lng != null ? { lat: initialLoc.lat, lng: initialLoc.lng } : null
+  );
+  const [isLiveGpsOn, setIsLiveGpsOn] = useState<boolean>(initialLoc.active);
+  const [locationLabel, setLocationLabel] = useState<string>(initialLoc.label);
   const [isLocating, setIsLocating] = useState<boolean>(false);
-  const [gpsAccuracy, setGpsAccuracy] = useState<number | null>(() => {
-    const acc = localStorage.getItem('pg_live_acc');
-    return acc ? parseFloat(acc) : 12;
-  });
+  const [gpsError, setGpsError] = useState<string | null>(null);
+  const [gpsAccuracy, setGpsAccuracy] = useState<number | null>(initialLoc.accuracy);
+  const [locationSource, setLocationSource] = useState<'gps' | 'ip' | 'manual'>(initialLoc.source);
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -62,92 +82,108 @@ export const Navbar: React.FC<NavbarProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  // Auto-detect real location once if no live coordinates are saved yet
+  useEffect(() => {
+    const stored = getStoredLiveLocation();
+    if (stored.active && stored.lat != null && stored.lng != null) {
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        if (navigator.permissions?.query) {
+          const perm = await navigator.permissions.query({ name: 'geolocation' as PermissionName });
+          if (perm.state === 'granted') {
+            const gpsState = await detectPreciseGps();
+            if (!cancelled) saveAndBroadcastLocation(gpsState);
+            return;
+          }
+        }
+      } catch {
+        // Ignore permissions API errors
+      }
+
+      const ipState = await detectIpLocationFallback();
+      if (!cancelled && ipState) {
+        saveAndBroadcastLocation(ipState);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Listen for global live location update events from other pages
   useEffect(() => {
     const handleLocationEvent = (e: any) => {
       if (e.detail) {
         setIsLiveGpsOn(!!e.detail.active);
         if (e.detail.label) setLocationLabel(e.detail.label);
-        if (e.detail.accuracy) setGpsAccuracy(e.detail.accuracy);
+        setGpsAccuracy(e.detail.accuracy ?? null);
+        if (e.detail.source) setLocationSource(e.detail.source);
+        if (typeof e.detail.lat === 'number' && typeof e.detail.lng === 'number') {
+          setLiveCoords({ lat: e.detail.lat, lng: e.detail.lng });
+        } else {
+          setLiveCoords(null);
+        }
       }
     };
     window.addEventListener('pg_live_location_updated', handleLocationEvent);
     return () => window.removeEventListener('pg_live_location_updated', handleLocationEvent);
   }, []);
 
-  const handleTurnOnLiveLocation = () => {
+  const handleTurnOnLiveLocation = async () => {
     setIsLocating(true);
-    if (!navigator.geolocation) {
-      alert('Geolocation is not supported by your browser.');
+    setGpsError(null);
+    try {
+      const gpsState = await detectPreciseGps();
+      saveAndBroadcastLocation(gpsState);
+    } catch (err: any) {
+      const ipFallback = await detectIpLocationFallback();
+      if (ipFallback) {
+        saveAndBroadcastLocation(ipFallback);
+      }
+      if (err?.code === 1) {
+        setGpsError(
+          'Precise GPS permission is blocked in your browser (using approximate city location). Allow Location in the browser address bar for street-level GPS.'
+        );
+      } else {
+        setGpsError(
+          ipFallback
+            ? `GPS unavailable (${err?.message || 'timeout'}), using approximate location: ${ipFallback.label}.`
+            : err?.message || 'Unable to detect your location.'
+        );
+      }
+    } finally {
       setIsLocating(false);
-      return;
     }
-
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const { latitude, longitude, accuracy } = pos.coords;
-        const formatted = `Live GPS (${latitude.toFixed(2)}°, ${longitude.toFixed(2)}°)`;
-        setIsLiveGpsOn(true);
-        setLocationLabel(formatted);
-        setGpsAccuracy(Math.round(accuracy));
-        localStorage.setItem('pg_live_gps', 'true');
-        localStorage.setItem('pg_live_label', formatted);
-        localStorage.setItem('pg_live_acc', Math.round(accuracy).toString());
-        localStorage.setItem('pg_live_lat', latitude.toString());
-        localStorage.setItem('pg_live_lng', longitude.toString());
-        setIsLocating(false);
-
-        window.dispatchEvent(
-          new CustomEvent('pg_live_location_updated', {
-            detail: { active: true, label: formatted, lat: latitude, lng: longitude, accuracy: Math.round(accuracy) },
-          })
-        );
-      },
-      (err) => {
-        console.warn('Geolocation access fallback:', err.message);
-        const formatted = 'Live GPS: Indiranagar, BLR';
-        setIsLiveGpsOn(true);
-        setLocationLabel(formatted);
-        setGpsAccuracy(14);
-        localStorage.setItem('pg_live_gps', 'true');
-        localStorage.setItem('pg_live_label', formatted);
-        localStorage.setItem('pg_live_acc', '14');
-        setIsLocating(false);
-
-        window.dispatchEvent(
-          new CustomEvent('pg_live_location_updated', {
-            detail: { active: true, label: formatted, lat: 12.9784, lng: 77.6408, accuracy: 14 },
-          })
-        );
-      },
-      { enableHighAccuracy: true, timeout: 8000 }
-    );
   };
 
   const handleTurnOffLiveLocation = () => {
-    setIsLiveGpsOn(false);
-    const standard = 'Indiranagar, BLR';
-    setLocationLabel(standard);
-    localStorage.removeItem('pg_live_gps');
-    localStorage.setItem('pg_live_label', standard);
-    window.dispatchEvent(
-      new CustomEvent('pg_live_location_updated', {
-        detail: { active: false, label: standard },
-      })
-    );
+    setGpsError(null);
+    saveAndBroadcastLocation({
+      active: false,
+      label: 'Set Location',
+      lat: null,
+      lng: null,
+      accuracy: null,
+      source: 'manual',
+    });
   };
 
-  const handleSelectQuickVicinity = (name: string) => {
-    setIsLiveGpsOn(false);
-    setLocationLabel(name);
-    localStorage.removeItem('pg_live_gps');
-    localStorage.setItem('pg_live_label', name);
+  const handleSelectQuickVicinity = (vicinity: { name: string; lat: number; lng: number }) => {
+    setGpsError(null);
     setLocationModalOpen(false);
-    window.dispatchEvent(
-      new CustomEvent('pg_live_location_updated', {
-        detail: { active: false, label: name },
-      })
-    );
+    saveAndBroadcastLocation({
+      active: true,
+      label: vicinity.name,
+      lat: vicinity.lat,
+      lng: vicinity.lng,
+      accuracy: 5000,
+      source: 'manual',
+    });
   };
 
   const handleSignOutClick = () => {
@@ -169,8 +205,8 @@ export const Navbar: React.FC<NavbarProps> = ({
     { id: 'orders', label: 'Orders' },
   ];
 
-  const displayName = user?.fullName || 'Dr. Sagarika Rao';
-  const displayRole = user?.role === 'PATIENT' ? 'Patient' : (user?.role === 'PHARMACY' ? 'Pharmacy Partner' : 'Consultant');
+  const displayName = user?.fullName || user?.email?.split('@')[0] || 'Patient User';
+  const displayRole = user?.role === 'PHARMACY' ? 'Pharmacy Partner' : user?.role === 'ADMIN' ? 'Administrator' : 'Patient';
   const userInitials = displayName
     .split(' ')
     .map((n) => n[0])
@@ -222,9 +258,11 @@ export const Navbar: React.FC<NavbarProps> = ({
             <span className={`pg-live-gps-beacon ${isLiveGpsOn ? 'active' : ''}`}>
               <MapPin size={14} color={isLiveGpsOn ? '#16a34a' : '#056b46'} strokeWidth={2.2} />
             </span>
-            <span style={{ fontWeight: isLiveGpsOn ? 700 : 600 }}>{locationLabel}</span>
+            <span className="pg-location-text" style={{ fontWeight: isLiveGpsOn ? 700 : 600 }}>
+              {locationLabel}
+            </span>
             {isLiveGpsOn && <span className="pg-live-tag">LIVE</span>}
-            <ChevronDown size={13} color="#64748b" />
+            <ChevronDown size={13} color="#64748b" className="pg-location-chevron" />
           </button>
 
           {/* Cart / Bag Icon */}
@@ -235,7 +273,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             onClick={() => onTabChange('orders')}
           >
             <ShoppingBag size={18} strokeWidth={2} />
-            {cartCount > 0 && <span className="pg-cart-badge">{cartCount}</span>}
+            {liveCartCount > 0 && <span className="pg-cart-badge">{liveCartCount}</span>}
           </button>
 
           {/* User Profile */}
@@ -251,7 +289,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <span className="pg-user-name">{displayName}</span>
                 <span className="pg-user-role">{displayRole}</span>
               </div>
-              <ChevronDown size={13} color="#64748b" />
+              <ChevronDown size={13} color="#64748b" className="pg-profile-chevron" />
             </button>
 
             {/* Profile Dropdown */}
@@ -260,7 +298,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <div style={{ padding: '8px 12px 6px', borderBottom: '1px solid #f1f5f9', marginBottom: 4 }}>
                   <div style={{ fontSize: 13, fontWeight: 700, color: '#0e1e38' }}>{displayName}</div>
                   <div style={{ fontSize: 11, color: '#64748b' }}>
-                    {user?.mobileNumber || user?.email || '+91 98450 12345'}
+                    {user?.mobileNumber || user?.email || 'Verified Session'}
                   </div>
                 </div>
 
@@ -299,8 +337,56 @@ export const Navbar: React.FC<NavbarProps> = ({
               </div>
             )}
           </div>
+
+          {/* Mobile Hamburger Menu Button (<= 960px) */}
+          <button
+            type="button"
+            className="pg-mobile-menu-btn"
+            aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            aria-expanded={mobileMenuOpen}
+            onClick={() => setMobileMenuOpen((prev) => !prev)}
+          >
+            {mobileMenuOpen ? <X size={20} /> : <Menu size={20} />}
+          </button>
         </div>
       </header>
+
+      {/* Mobile Navigation Drawer */}
+      {mobileMenuOpen && (
+        <div className="pg-mobile-drawer">
+          <nav className="pg-mobile-drawer-links">
+            {navLinks.map((link) => (
+              <button
+                key={link.id}
+                type="button"
+                className={`pg-mobile-nav-item ${currentTab === link.id ? 'active' : ''}`}
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onTabChange(link.id);
+                }}
+              >
+                {link.label}
+              </button>
+            ))}
+          </nav>
+          <button
+            type="button"
+            className="pg-mobile-location-row"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              if (onLocationClick) {
+                onLocationClick();
+              } else {
+                setLocationModalOpen(true);
+              }
+            }}
+          >
+            <MapPin size={14} color="#056b46" />
+            <span>Location: {locationLabel}</span>
+            <span className="pg-mobile-location-change">Change</span>
+          </button>
+        </div>
+      )}
 
       {/* Account & Role Details Modal */}
       {accountModalOpen && (
@@ -340,7 +426,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                     >
                       ● Verified {displayRole}
                     </span>
-                    <span style={{ fontSize: 12, color: '#64748b' }}>License #KMC-58291</span>
+                    <span style={{ fontSize: 12, color: '#64748b' }}>
+                      {user?.email || 'PharmaGrid Member'}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -348,35 +436,39 @@ export const Navbar: React.FC<NavbarProps> = ({
               {/* Account Attributes Grid */}
               <div className="pg-account-details-grid">
                 <div className="pg-account-detail-item">
-                  <div className="pg-account-detail-label">Designated Clinic</div>
+                  <div className="pg-account-detail-label">Account Email</div>
                   <div className="pg-account-detail-val" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <Building size={14} color="#056b46" /> Care Multispeciality
+                    <Building size={14} color="#056b46" /> {user?.email || 'Not linked'}
                   </div>
-                  <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>80 Ft Road, Indiranagar, BLR</div>
+                  <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
+                    Active Session ID #{user?.id ?? 1}
+                  </div>
                 </div>
 
                 <div className="pg-account-detail-item">
                   <div className="pg-account-detail-label">Mobile Contact</div>
                   <div className="pg-account-detail-val" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <Phone size={14} color="#056b46" /> {user?.mobileNumber || '+91 98450 12345'}
+                    <Phone size={14} color="#056b46" /> {user?.mobileNumber || 'Not linked yet'}
                   </div>
-                  <div style={{ fontSize: 11, color: '#16a34a', marginTop: 2 }}>✓ 2-Factor Auth Active</div>
+                  <div style={{ fontSize: 11, color: user?.mobileNumber ? '#16a34a' : '#64748b', marginTop: 2 }}>
+                    {user?.mobileNumber ? '✓ Verified Mobile Contact' : 'Add mobile number at delivery'}
+                  </div>
                 </div>
 
                 <div className="pg-account-detail-item">
-                  <div className="pg-account-detail-label">Clinical Authority</div>
+                  <div className="pg-account-detail-label">Live Vicinity Hub</div>
                   <div className="pg-account-detail-val" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <Award size={14} color="#0284c7" /> Schedule H & H1
+                    <Award size={14} color="#0284c7" /> {locationLabel}
                   </div>
-                  <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>CDSCO Bio-Matrix v4.2</div>
+                  <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>5.0 km Live Pharmacy Radius</div>
                 </div>
 
                 <div className="pg-account-detail-item">
                   <div className="pg-account-detail-label">Batch Hold Orders</div>
                   <div className="pg-account-detail-val" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <ShoppingBag size={14} color="#056b46" /> {cartCount} Active Reserves
+                    <ShoppingBag size={14} color="#056b46" /> {liveCartCount} Active Item(s)
                   </div>
-                  <div style={{ fontSize: 11, color: '#0284c7', marginTop: 2 }}>Apollo Indiranagar Hub</div>
+                  <div style={{ fontSize: 11, color: '#0284c7', marginTop: 2 }}>Synced with {locationLabel}</div>
                 </div>
               </div>
 
@@ -460,22 +552,58 @@ export const Navbar: React.FC<NavbarProps> = ({
                       </div>
                       <div style={{ fontSize: 12, color: '#64748b' }}>
                         {isLiveGpsOn
-                          ? `GPS Precision Active (~${gpsAccuracy || 12}m accuracy)`
-                          : 'Turn on to discover real-time inventory within 3km of you'}
+                          ? locationSource === 'gps'
+                            ? `GPS Precision Active${gpsAccuracy ? ` (~${gpsAccuracy}m accuracy)` : ''}`
+                            : locationSource === 'ip'
+                              ? 'Approximate City Location (IP • ~2.5 km radius)'
+                              : 'Selected City Hub Active (5 km radius)'
+                          : 'Turn on to detect your real GPS location'}
                       </div>
                     </div>
                   </div>
 
                   {isLiveGpsOn && (
-                    <button
-                      type="button"
-                      className="pg-loc-btn-turnoff"
-                      onClick={handleTurnOffLiveLocation}
-                    >
-                      Turn Off
-                    </button>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="pg-loc-btn-turnoff"
+                        style={{ background: '#f0fdf4', color: '#15803d', borderColor: '#bbf7d0' }}
+                        onClick={handleTurnOnLiveLocation}
+                        disabled={isLocating}
+                      >
+                        {isLocating ? 'Updating...' : 'Refresh'}
+                      </button>
+                      <button
+                        type="button"
+                        className="pg-loc-btn-turnoff"
+                        onClick={handleTurnOffLiveLocation}
+                      >
+                        Turn Off
+                      </button>
+                    </div>
                   )}
                 </div>
+
+                {gpsError && (
+                  <div
+                    style={{
+                      background: '#fef2f2',
+                      border: '1px solid #fecaca',
+                      borderRadius: 10,
+                      padding: '10px 12px',
+                      fontSize: 12,
+                      color: '#b91c1c',
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: 8,
+                      fontWeight: 500,
+                      marginBottom: 10,
+                    }}
+                  >
+                    <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+                    <span>{gpsError}</span>
+                  </div>
+                )}
 
                 {!isLiveGpsOn ? (
                   <button
@@ -497,13 +625,47 @@ export const Navbar: React.FC<NavbarProps> = ({
                       fontSize: 12,
                       color: '#15803d',
                       display: 'flex',
-                      alignItems: 'center',
-                      gap: 8,
+                      flexDirection: 'column',
+                      gap: 6,
                       fontWeight: 600,
                     }}
                   >
-                    <CheckCircle2 size={16} color="#16a34a" />
-                    Currently syncing stock from closest dispensaries to your exact coordinates
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <CheckCircle2 size={16} color="#16a34a" style={{ flexShrink: 0 }} />
+                      <span>Detected Location: {locationLabel}</span>
+                    </div>
+                    {liveCoords && (
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          paddingLeft: 24,
+                          fontSize: 11.5,
+                          color: '#475569',
+                          fontWeight: 500,
+                        }}
+                      >
+                        <span>
+                          Coordinates: {liveCoords.lat.toFixed(5)}° N, {liveCoords.lng.toFixed(5)}° E
+                        </span>
+                        <a
+                          href={`https://www.google.com/maps?q=${liveCoords.lat},${liveCoords.lng}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            color: '#056b46',
+                            fontWeight: 600,
+                            textDecoration: 'none',
+                          }}
+                        >
+                          View Map <ExternalLink size={12} />
+                        </a>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -513,17 +675,17 @@ export const Navbar: React.FC<NavbarProps> = ({
                 Or Select Prescription Vicinity Hub:
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <div className="pg-loc-vicinity-grid">
                 {[
-                  { name: 'Indiranagar, BLR', radius: '1.5 km' },
-                  { name: 'Koramangala, BLR', radius: '2.4 km' },
-                  { name: 'HSR Layout, BLR', radius: '3.1 km' },
-                  { name: 'Whitefield, BLR', radius: '4.0 km' },
+                  { name: 'Pune, Maharashtra', radius: '5.0 km', lat: 18.5204, lng: 73.8567 },
+                  { name: 'Nashik, Maharashtra', radius: '5.0 km', lat: 19.9975, lng: 73.7898 },
+                  { name: 'Mumbai, Maharashtra', radius: '5.0 km', lat: 19.0760, lng: 72.8777 },
+                  { name: 'Indiranagar, BLR', radius: '5.0 km', lat: 12.9784, lng: 77.6408 },
                 ].map((vicinity) => (
                   <div
                     key={vicinity.name}
                     className="pg-loc-pill-choice"
-                    onClick={() => handleSelectQuickVicinity(vicinity.name)}
+                    onClick={() => handleSelectQuickVicinity(vicinity)}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                       <Navigation size={13} color="#056b46" />

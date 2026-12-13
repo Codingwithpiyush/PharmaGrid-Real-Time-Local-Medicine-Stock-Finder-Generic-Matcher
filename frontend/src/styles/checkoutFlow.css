@@ -1127,8 +1127,15 @@
   box-shadow: 0 25px 50px -12px rgba(15, 23, 42, 0.25);
   width: 100%;
   max-width: 480px;
-  overflow: hidden;
+  max-height: 90vh;
+  overflow-y: auto;
   border: 1px solid #e2e8f0;
+}
+
+.pg-loc-vicinity-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
 }
 
 .pg-loc-modal-header {
@@ -1229,7 +1236,8 @@
   box-shadow: 0 25px 50px -12px rgba(15, 23, 42, 0.25);
   width: 100%;
   max-width: 520px;
-  overflow: hidden;
+  max-height: 90vh;
+  overflow-y: auto;
   border: 1px solid #e2e8f0;
   animation: pgFadeIn 0.2s ease;
 }
@@ -1296,6 +1304,22 @@
   font-size: 13px;
   font-weight: 700;
   color: #0e1e38;
+  word-break: break-word;
+}
+
+@media (max-width: 640px) {
+  .pg-flow-main {
+    padding: 20px 14px 48px;
+  }
+  .pg-geo-dual-badges,
+  .pg-account-details-grid,
+  .pg-loc-vicinity-grid {
+    grid-template-columns: 1fr;
+  }
+  .pg-loc-modal-body,
+  .pg-account-body {
+    padding: 16px;
+  }
 }
 
 

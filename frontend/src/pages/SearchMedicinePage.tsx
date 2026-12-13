@@ -2,17 +2,14 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Search, X, SlidersHorizontal, Store, ArrowRight, Shield, Phone, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
+import { VoiceSearchButton } from '../components/VoiceSearchButton';
 import { medicineService } from '../services/medicineService';
+import { resolveMedicineImage } from '../utils/medicineImages';
+import { FULL_FALLBACK_CATALOG } from '../data/fallbackCatalog';
+import { addToCart, getCartCount } from '../utils/cartStore';
+import { getStoredLiveLocation } from '../utils/liveLocation';
 import type { MedicineSearchResult, NearbyMedicineResponse } from '../types/medicine';
 import '../styles/search.css';
-
-// Import realistic pharmaceutical photography assets
-import doloImg from '../assets/dolo.jpg';
-import calpolImg from '../assets/calpol.jpg';
-import crocinImg from '../assets/crocin.jpg';
-import augmentinImg from '../assets/augmentin.jpg';
-import paracetamolImg from '../assets/paracetamol.jpg';
-import pantoprazoleImg from '../assets/pantoprazole.jpg';
 
 interface SearchMedicinePageProps {
   initialQuery?: string;
@@ -20,108 +17,19 @@ interface SearchMedicinePageProps {
   onSelectMedicine?: (med: MedicineSearchResult) => void;
 }
 
-// Fallback baseline medicine catalogue matching the project data and Stitch reference
-const FALLBACK_MEDICINES: MedicineSearchResult[] = [
-  {
-    id: 101,
-    name: 'Dolo 650mg Tablet',
-    brandName: 'Dolo 650',
-    activeIngredient: 'Paracetamol',
-    strength: '650mg',
-    dosageForm: 'Oral Solid',
-    manufacturer: 'MICRO LABS',
-    category: 'Analgesics & Antipyretics',
-    prescriptionRequired: true,
-    availablePharmaciesCount: 4,
-    standardPrice: 32.0,
-    packaging: 'strip of 15',
-    imageUrl: doloImg,
-  },
-  {
-    id: 102,
-    name: 'Calpol 500mg Tablet',
-    brandName: 'Calpol 500',
-    activeIngredient: 'Paracetamol',
-    strength: '500mg',
-    dosageForm: 'Oral Solid',
-    manufacturer: 'GSK',
-    category: 'Analgesics & Antipyretics',
-    prescriptionRequired: false,
-    availablePharmaciesCount: 3,
-    standardPrice: 18.5,
-    packaging: 'strip of 15',
-    imageUrl: calpolImg,
-  },
-  {
-    id: 103,
-    name: 'Crocin 650 Advance',
-    brandName: 'Crocin Advance',
-    activeIngredient: 'Paracetamol Fast Release',
-    strength: '650mg',
-    dosageForm: 'Optizorb Tech',
-    manufacturer: 'HALEON',
-    category: 'Analgesics & Antipyretics',
-    prescriptionRequired: false,
-    availablePharmaciesCount: 5,
-    standardPrice: 34.0,
-    packaging: 'strip of 15',
-    imageUrl: crocinImg,
-  },
-  {
-    id: 104,
-    name: 'Augmentin 625 Duo Tablet',
-    brandName: 'Augmentin',
-    activeIngredient: 'Amoxicillin + Clavulanic Acid',
-    strength: '500mg + 125mg',
-    dosageForm: 'Tablet',
-    manufacturer: 'GSK Pharmaceuticals',
-    category: 'Antibiotics',
-    prescriptionRequired: true,
-    availablePharmaciesCount: 4,
-    standardPrice: 201.5,
-    packaging: 'strip of 10',
-    imageUrl: augmentinImg,
-  },
-  {
-    id: 105,
-    name: 'Pantoprazole 40mg Tablet',
-    brandName: 'Pan 40',
-    activeIngredient: 'Pantoprazole Sodium',
-    strength: '40mg',
-    dosageForm: 'Gastro-Resistant Tablet',
-    manufacturer: 'Alkem Laboratories',
-    category: 'Gastrointestinal',
-    prescriptionRequired: true,
-    availablePharmaciesCount: 6,
-    standardPrice: 28.0,
-    packaging: 'strip of 10',
-    imageUrl: pantoprazoleImg,
-  },
-  {
-    id: 106,
-    name: 'Cetirizine 10mg Tablet',
-    brandName: 'Cetzine',
-    activeIngredient: 'Cetirizine Hydrochloride',
-    strength: '10mg',
-    dosageForm: 'Tablet',
-    manufacturer: 'Dr. Reddy’s Labs',
-    category: 'Antihistamine',
-    prescriptionRequired: false,
-    availablePharmaciesCount: 7,
-    standardPrice: 22.0,
-    packaging: 'strip of 10',
-    imageUrl: paracetamolImg,
-  },
-];
+// Fallback baseline medicine catalogue synchronized with backend seeder
+const FALLBACK_MEDICINES: MedicineSearchResult[] = FULL_FALLBACK_CATALOG;
 
 export const SearchMedicinePage: React.FC<SearchMedicinePageProps> = ({
-  initialQuery = 'Paracetamol',
+  initialQuery = '',
   onNavigateTab,
   onSelectMedicine,
 }) => {
   const [query, setQuery] = useState<string>(initialQuery);
   const [selectedFormat, setSelectedFormat] = useState<string>('All Formats');
   const [showFormatDropdown, setShowFormatDropdown] = useState<boolean>(false);
+  const [showSearchDropdown, setShowSearchDropdown] = useState<boolean>(false);
+  const [catalogPool, setCatalogPool] = useState<MedicineSearchResult[]>(FALLBACK_MEDICINES);
   const [results, setResults] = useState<MedicineSearchResult[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isUsingLiveBackend, setIsUsingLiveBackend] = useState<boolean>(false);
@@ -129,33 +37,44 @@ export const SearchMedicinePage: React.FC<SearchMedicinePageProps> = ({
   const [nearbyStock, setNearbyStock] = useState<NearbyMedicineResponse[]>([]);
   const [isLoadingStock, setIsLoadingStock] = useState<boolean>(false);
   const [reserveSuccessMsg, setReserveSuccessMsg] = useState<string | null>(null);
-  const [cartCount, setCartCount] = useState<number>(3);
+  const [cartCount, setCartCount] = useState<number>(() => getCartCount());
+  const [liveLocLabel, setLiveLocLabel] = useState<string>(() => {
+    const loc = getStoredLiveLocation();
+    return loc.label && loc.label !== 'Detecting location...' ? loc.label : 'your live area';
+  });
+  const [isListeningVoice, setIsListeningVoice] = useState<boolean>(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
 
   const formatDropdownRef = useRef<HTMLDivElement>(null);
+  const searchBarRef = useRef<HTMLDivElement>(null);
   const activeSearchRequestId = useRef<number>(0);
 
-  // Close dropdown when clicking outside
+  // Close dropdowns when clicking outside
   useEffect(() => {
     const handleOutsideClick = (e: MouseEvent) => {
       if (formatDropdownRef.current && !formatDropdownRef.current.contains(e.target as Node)) {
         setShowFormatDropdown(false);
+      }
+      if (searchBarRef.current && !searchBarRef.current.contains(e.target as Node)) {
+        setShowSearchDropdown(false);
       }
     };
     document.addEventListener('mousedown', handleOutsideClick);
     return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, []);
 
+  useEffect(() => {
+    const syncLoc = (e: any) => {
+      if (e.detail?.label && e.detail.label !== 'Detecting location...') {
+        setLiveLocLabel(e.detail.label);
+      }
+    };
+    window.addEventListener('pg_live_location_updated', syncLoc);
+    return () => window.removeEventListener('pg_live_location_updated', syncLoc);
+  }, []);
+
   // Format image picker helper
-  const getImageForMedicine = (med: MedicineSearchResult): string => {
-    if (med.imageUrl) return med.imageUrl;
-    const nameLower = (med.name + ' ' + (med.brandName || '') + ' ' + med.activeIngredient).toLowerCase();
-    if (nameLower.includes('dolo')) return doloImg;
-    if (nameLower.includes('calpol')) return calpolImg;
-    if (nameLower.includes('crocin')) return crocinImg;
-    if (nameLower.includes('augmentin') || nameLower.includes('amoxicillin')) return augmentinImg;
-    if (nameLower.includes('panto')) return pantoprazoleImg;
-    return paracetamolImg;
-  };
+  const getImageForMedicine = (med: MedicineSearchResult): string => resolveMedicineImage(med);
 
   // Execute Dynamic Search
   const performSearch = useCallback(async (searchQuery: string, formatFilter: string) => {
@@ -175,6 +94,9 @@ export const SearchMedicinePage: React.FC<SearchMedicinePageProps> = ({
 
       if (backendResults && backendResults.length > 0) {
         setResults(backendResults);
+        if (!q && formatFilter === 'All Formats') {
+          setCatalogPool(backendResults);
+        }
         setIsUsingLiveBackend(true);
       } else {
         // Fallback filter over verified catalogue
@@ -195,11 +117,6 @@ export const SearchMedicinePage: React.FC<SearchMedicinePageProps> = ({
   // Local catalogue filter supporting brand, ingredient, strength, form, manufacturer, and partial match
   const filterFromCatalogue = (q: string, formatFilter: string) => {
     setIsUsingLiveBackend(false);
-    if (!q) {
-      setResults(FALLBACK_MEDICINES);
-      return;
-    }
-
     const tokens = q.toLowerCase().split(/\s+/).filter(Boolean);
 
     const filtered = FALLBACK_MEDICINES.filter((item) => {
@@ -211,7 +128,9 @@ export const SearchMedicinePage: React.FC<SearchMedicinePageProps> = ({
         }
       }
 
-      // Check tokens against name, brand, ingredient, strength, manufacturer
+      if (tokens.length === 0) return true;
+
+      // Check tokens against name, brand, ingredient, strength, manufacturer, category
       const searchSpace = [
         item.name,
         item.brandName || '',
@@ -219,6 +138,7 @@ export const SearchMedicinePage: React.FC<SearchMedicinePageProps> = ({
         item.strength || '',
         item.dosageForm || '',
         item.manufacturer || '',
+        item.category || '',
       ]
         .join(' ')
         .toLowerCase();
@@ -230,7 +150,14 @@ export const SearchMedicinePage: React.FC<SearchMedicinePageProps> = ({
     setResults(filtered);
   };
 
-  // Run initial search on mount
+  // Synchronize when initialQuery prop changes from navigation
+  useEffect(() => {
+    if (initialQuery !== undefined) {
+      setQuery(initialQuery);
+    }
+  }, [initialQuery]);
+
+  // Run initial search on mount or when query / format changes
   useEffect(() => {
     performSearch(query, selectedFormat);
   }, [performSearch, query, selectedFormat]);
@@ -238,17 +165,33 @@ export const SearchMedicinePage: React.FC<SearchMedicinePageProps> = ({
   // Handle Input Changes
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setQuery(e.target.value);
+    setShowSearchDropdown(true);
   };
 
   const handleClear = () => {
     setQuery('');
+    setShowSearchDropdown(true);
     performSearch('', selectedFormat);
   };
 
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setShowSearchDropdown(false);
     performSearch(query, selectedFormat);
   };
+
+  const liveSuggestions = React.useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const pool = catalogPool.length > 0 ? catalogPool : FALLBACK_MEDICINES;
+    if (!q) return pool.slice(0, 8);
+    const tokens = q.split(/\s+/).filter(Boolean);
+    return pool
+      .filter((item) => {
+        const space = `${item.name} ${item.brandName || ''} ${item.activeIngredient} ${item.strength || ''} ${item.category || ''}`.toLowerCase();
+        return tokens.every((t) => space.includes(t));
+      })
+      .slice(0, 8);
+  }, [query, catalogPool]);
 
   // Open Details Modal & fetch nearby pharmacy stock
   const handleOpenDetails = async (med: MedicineSearchResult) => {
@@ -282,9 +225,9 @@ export const SearchMedicinePage: React.FC<SearchMedicinePageProps> = ({
         medicineId: med.id,
         medicineName: med.name,
         pharmacyId: 201,
-        pharmacyName: 'Apollo Pharmacy (Indiranagar 100ft Rd)',
-        address: '1084, 12th Main Rd, HAL 2nd Stage, Indiranagar, Bengaluru',
-        phone: '+91 80 2520 1122',
+        pharmacyName: `Apollo Pharmacy (${liveLocLabel})`,
+        address: `Main Road, ${liveLocLabel}`,
+        phone: '+91 20 2520 1122',
         quantity: 14,
         price: med.standardPrice || 32.0,
         available: true,
@@ -294,9 +237,9 @@ export const SearchMedicinePage: React.FC<SearchMedicinePageProps> = ({
         medicineId: med.id,
         medicineName: med.name,
         pharmacyId: 202,
-        pharmacyName: 'MedPlus Chemist (CMH Road)',
-        address: '42, CMH Road, Near Metro Station, Indiranagar',
-        phone: '+91 80 4115 8899',
+        pharmacyName: `MedPlus Chemist (${liveLocLabel})`,
+        address: `Station Chowk, ${liveLocLabel}`,
+        phone: '+91 20 4115 8899',
         quantity: 8,
         price: (med.standardPrice || 32.0) + 1.5,
         available: true,
@@ -307,8 +250,8 @@ export const SearchMedicinePage: React.FC<SearchMedicinePageProps> = ({
         medicineName: med.name,
         pharmacyId: 203,
         pharmacyName: 'TrustCare Meds & Wellness',
-        address: '612, 80 Feet Rd, 4th Block, Koramangala, Bengaluru',
-        phone: '+91 80 4150 9900',
+        address: `Central Avenue, ${liveLocLabel}`,
+        phone: '+91 20 4150 9900',
         quantity: 6,
         price: (med.standardPrice || 32.0) + 2.0,
         available: true,
@@ -317,10 +260,23 @@ export const SearchMedicinePage: React.FC<SearchMedicinePageProps> = ({
     ]);
   };
 
-  const handleReserveHold = (pharmacyName: string) => {
-    setCartCount((c) => c + 1);
+  const handleReserveHold = (pharmacy: NearbyMedicineResponse) => {
+    if (selectedMedicineForModal) {
+      addToCart({
+        id: `${selectedMedicineForModal.id}-${pharmacy.pharmacyId}`,
+        name: selectedMedicineForModal.name,
+        brandTag: selectedMedicineForModal.prescriptionRequired ? 'Rx Required' : 'OTC Verified',
+        details: `${selectedMedicineForModal.activeIngredient || selectedMedicineForModal.dosageForm}`,
+        batch: `Batch Verified • 15-Min Hold`,
+        price: pharmacy.price || selectedMedicineForModal.standardPrice || 45,
+        pharmacyName: pharmacy.pharmacyName,
+        pharmacyAddress: pharmacy.address,
+        distanceText: `${pharmacy.distanceKm} km away`,
+      });
+    }
+    setCartCount(getCartCount());
     setReserveSuccessMsg(
-      `Instant 15-Minute Hold confirmed at ${pharmacyName}! Present your order ID at checkout counter.`
+      `Instant 15-Minute Hold confirmed at ${pharmacy.pharmacyName}! Added to your Cart.`
     );
   };
 
@@ -348,17 +304,35 @@ export const SearchMedicinePage: React.FC<SearchMedicinePageProps> = ({
       />
 
       <main className="pg-search-main">
-        {/* Centered Floating Search Bar matching Stitch design */}
-        <div className="pg-search-bar-container">
+        {/* Centered Floating Search Bar with Live Selectable Suggestions */}
+        <div className="pg-search-bar-container" ref={searchBarRef} style={{ position: 'relative', zIndex: 50 }}>
           <form onSubmit={handleFormSubmit} className="pg-search-bar-inner">
             <Search size={20} color="#056b46" strokeWidth={2.4} />
             <input
               type="text"
               className="pg-search-input-field"
-              placeholder="Search medicine, active ingredient, brand or dosage..."
+              placeholder={
+                isListeningVoice
+                  ? 'Listening... Speak medicine name'
+                  : 'Search any medicine, salt, symptom, or brand (e.g. Dolo, Cetaphil, Metformin)...'
+              }
               value={query}
+              onFocus={() => setShowSearchDropdown(true)}
               onChange={handleInputChange}
-              autoFocus
+            />
+
+            <VoiceSearchButton
+              onInterimTranscript={(partial) => {
+                setQuery(partial);
+                setShowSearchDropdown(true);
+              }}
+              onTranscript={(spoken) => {
+                setQuery(spoken);
+                setShowSearchDropdown(true);
+                performSearch(spoken, selectedFormat);
+              }}
+              onListeningChange={setIsListeningVoice}
+              onError={setVoiceError}
             />
 
             {/* Clear button if query has text */}
@@ -405,6 +379,105 @@ export const SearchMedicinePage: React.FC<SearchMedicinePageProps> = ({
               )}
             </div>
           </form>
+
+          {/* Selectable Live Suggestions Dropdown */}
+          {showSearchDropdown && liveSuggestions.length > 0 && (
+            <div
+              style={{
+                position: 'absolute',
+                top: 'calc(100% + 6px)',
+                left: 0,
+                right: 0,
+                background: '#ffffff',
+                border: '1.5px solid #cbd5e1',
+                borderRadius: 14,
+                boxShadow: '0 14px 36px rgba(15, 23, 42, 0.14)',
+                zIndex: 60,
+                overflow: 'hidden',
+              }}
+            >
+              <div
+                style={{
+                  padding: '8px 14px',
+                  background: '#f8fafc',
+                  borderBottom: '1px solid #e2e8f0',
+                  fontSize: 11,
+                  fontWeight: 700,
+                  color: '#64748b',
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.05em',
+                }}
+              >
+                {query.trim()
+                  ? `Matching Available Medicines (${liveSuggestions.length})`
+                  : 'Available Medicines — Click to Select'}
+              </div>
+              {liveSuggestions.map((med) => (
+                <button
+                  key={med.id}
+                  type="button"
+                  onClick={() => {
+                    setQuery(med.name);
+                    setShowSearchDropdown(false);
+                    handleOpenDetails(med);
+                  }}
+                  style={{
+                    width: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                    padding: '10px 14px',
+                    border: 'none',
+                    borderBottom: '1px solid #f1f5f9',
+                    background: '#ffffff',
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.background = '#f0fdf4';
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.background = '#ffffff';
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                    <img
+                      src={getImageForMedicine(med)}
+                      alt={med.name}
+                      style={{ width: 42, height: 28, objectFit: 'cover', borderRadius: 6, flexShrink: 0, border: '1px solid #e2e8f0' }}
+                    />
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 13.5, fontWeight: 700, color: '#0e1e38', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {med.name}
+                      </div>
+                      <div style={{ fontSize: 11.5, color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {med.activeIngredient} {med.strength ? `• ${med.strength}` : ''}
+                      </div>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                    <span style={{ fontSize: 13, fontWeight: 800, color: '#056b46' }}>
+                      ₹{(med.standardPrice || 32).toFixed(2)}
+                    </span>
+                    <span style={{ fontSize: 11, fontWeight: 700, color: '#056b46', background: '#dcfce7', padding: '3px 8px', borderRadius: 6 }}>
+                      Select →
+                    </span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+          {isListeningVoice && (
+            <p className="pg-voice-status listening" style={{ textAlign: 'center', marginTop: 8 }}>
+              Listening... Speak a medicine name
+            </p>
+          )}
+          {voiceError && (
+            <p className="pg-voice-status error" style={{ textAlign: 'center', marginTop: 8 }}>
+              {voiceError}
+            </p>
+          )}
         </div>
 
         {/* Results Status Bar */}
@@ -416,7 +489,7 @@ export const SearchMedicinePage: React.FC<SearchMedicinePageProps> = ({
                 {' '}matching <strong>"{query.trim()}"</strong>
               </>
             )}{' '}
-            in <span className="location-highlight">Indiranagar</span>
+            in <span className="location-highlight">{liveLocLabel}</span>
           </div>
 
           <div className="pg-sync-status">
@@ -441,7 +514,7 @@ export const SearchMedicinePage: React.FC<SearchMedicinePageProps> = ({
             </div>
             <h3 className="pg-empty-title">No medicines found matching "{query}"</h3>
             <p className="pg-empty-desc">
-              We couldn't locate this exact brand or formulation in nearby Indiranagar pharmacies.
+              We couldn't locate this exact brand or formulation in nearby {liveLocLabel} pharmacies.
               Try searching by generic salt, dosage (e.g. 650mg), or check common formulations below:
             </p>
             <div className="pg-suggested-searches">
@@ -528,7 +601,7 @@ export const SearchMedicinePage: React.FC<SearchMedicinePageProps> = ({
         <div className="pg-formulations-note">
           <Shield size={16} color="#056b46" />
           <span>
-            Need another brand dosage? Over 1,200 formulations in stock across Bengaluru pharmacies.
+            Need another brand dosage? Over {catalogPool.length} formulations synced across {liveLocLabel} pharmacies.
           </span>
         </div>
       </main>
@@ -659,7 +732,7 @@ export const SearchMedicinePage: React.FC<SearchMedicinePageProps> = ({
                       </div>
                       <button
                         type="button"
-                        onClick={() => handleReserveHold(pharmacy.pharmacyName)}
+                        onClick={() => handleReserveHold(pharmacy)}
                         style={{
                           background: '#056b46',
                           color: '#ffffff',

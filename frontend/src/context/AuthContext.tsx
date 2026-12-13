@@ -8,7 +8,10 @@ interface AuthContextType {
   isAuthenticated: boolean;
   isLoading: boolean;
   loginWithOtp: (mobile: string, otp: string, fullName?: string) => Promise<User>;
-  requestOtp: (mobile: string) => Promise<{ otp?: string; message: string }>;
+  requestOtp: (mobile: string) => Promise<{ message: string }>;
+  loginWithEmailOtp: (email: string, otp: string, fullName?: string) => Promise<User>;
+  requestEmailOtp: (email: string) => Promise<{ message: string }>;
+  loginWithGoogle: (accessToken: string) => Promise<User>;
   loginWithPassword: (data: LoginData) => Promise<User>;
   signupWithPassword: (data: SignupData) => Promise<User>;
   loginAsDemoUser: () => User;
@@ -34,12 +37,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const currentUser = await authService.getCurrentUser();
         setUser(currentUser);
         authService.saveAuth(storedToken, currentUser);
-      } catch (err) {
-        // If token expired, clear stale state
-        console.warn('Session verification failed, cleared token:', err);
-        authService.clearAuth();
-        setUser(null);
-        setToken(null);
+      } catch (err: any) {
+        const msg = String(err?.message || '').toLowerCase();
+        // Only clear session on actual auth failures (401/403), not transient backend restarts
+        if (!msg.includes('unable to connect')) {
+          console.warn('Session verification failed, cleared token:', err);
+          authService.clearAuth();
+          setUser(null);
+          setToken(null);
+        }
       } finally {
         setIsLoading(false);
       }
@@ -48,42 +54,49 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     verifySession();
   }, []);
 
+  const persistSession = (res: { token?: string; user?: User; error?: string }, fallbackError: string): User => {
+    if (!res.token || !res.user) {
+      throw new Error(res.error || fallbackError);
+    }
+    setToken(res.token);
+    setUser(res.user);
+    authService.saveAuth(res.token, res.user);
+    return res.user;
+  };
+
   const requestOtp = async (mobile: string) => {
     const res = await authService.sendOtp(mobile);
-    return { otp: res.otp, message: res.message };
+    return { message: res.message };
   };
 
   const loginWithOtp = async (mobile: string, otp: string, fullName?: string): Promise<User> => {
     const res = await authService.verifyOtp(mobile, otp, fullName);
-    if (!res.token || !res.user) {
-      throw new Error(res.error || 'Authentication failed');
-    }
-    setToken(res.token);
-    setUser(res.user);
-    authService.saveAuth(res.token, res.user);
-    return res.user;
+    return persistSession(res, 'Authentication failed');
+  };
+
+  const requestEmailOtp = async (email: string) => {
+    const res = await authService.sendEmailOtp(email);
+    return { message: res.message };
+  };
+
+  const loginWithEmailOtp = async (email: string, otp: string, fullName?: string): Promise<User> => {
+    const res = await authService.verifyEmailOtp(email, otp, fullName);
+    return persistSession(res, 'Authentication failed');
+  };
+
+  const loginWithGoogle = async (accessToken: string): Promise<User> => {
+    const res = await authService.loginWithGoogle(accessToken);
+    return persistSession(res, 'Google sign-in failed');
   };
 
   const loginWithPassword = async (data: LoginData): Promise<User> => {
     const res = await authService.login(data);
-    if (!res.token || !res.user) {
-      throw new Error(res.error || 'Login failed');
-    }
-    setToken(res.token);
-    setUser(res.user);
-    authService.saveAuth(res.token, res.user);
-    return res.user;
+    return persistSession(res, 'Login failed');
   };
 
   const signupWithPassword = async (data: SignupData): Promise<User> => {
     const res = await authService.signup(data);
-    if (!res.token || !res.user) {
-      throw new Error(res.error || 'Registration failed');
-    }
-    setToken(res.token);
-    setUser(res.user);
-    authService.saveAuth(res.token, res.user);
-    return res.user;
+    return persistSession(res, 'Registration failed');
   };
 
   const loginAsDemoUser = (): User => {
@@ -117,6 +130,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isLoading,
         requestOtp,
         loginWithOtp,
+        requestEmailOtp,
+        loginWithEmailOtp,
+        loginWithGoogle,
         loginWithPassword,
         signupWithPassword,
         loginAsDemoUser,
