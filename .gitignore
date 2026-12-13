@@ -54,3 +54,10 @@ backend/.mvn/wrapper/maven-wrapper.jar
 *.bak
 *.swp
 *~
+
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+
+backend/.idea/
+backend/target/
